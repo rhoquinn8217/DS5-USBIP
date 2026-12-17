@@ -37,11 +37,11 @@ inline std::mutex g_turboMutex;
 
 // ⭐ WINDOW SELECT, EACH PAD ITS OWN (window_select.inl): its Alt and the keys
 // on their way, the bound buttons held on the report before (for their
-// presses and their releases), its own buttons down and waiting to step as
-// they come up, whether the TV's overlay chord was made (nothing steps until
-// all of it is up), the buttons held back while held (Enter picked, Escape
-// cancelled), those waiting for Alt to go up (anything else), and the
-// touchpad's press.
+// presses and their releases), its own buttons, and Create, down and waiting
+// to act as they come up, whether the TV's overlay chord was made (nothing
+// acts until all of it is up), the buttons held back while held (Enter
+// picked, Escape cancelled), those waiting for Alt to go up (anything else),
+// and the touchpad's press.
 struct WindowSelectPad {
     window_select::State state;
     uint32_t heldBefore = 0;
@@ -1101,6 +1101,38 @@ inline void apply(const void *deviceKey,
             ws.chord = false;
         }
     }
+    // ⭐⭐ AND CREATE'S KEY GOES OUT AS CREATE COMES UP, in a config with
+    // Window Select (rhoquinn8217, 2026-12-16: *"yes to Create's Tab"*).
+    // default_windows_config binds Create to Tab, and Create goes down inside
+    // the chord too: its Tab went out then, to the PC, where the TV's own
+    // Create waits for its release and the chord drops it.
+    // ➡️ So a key bound to Create waits while Create is held, goes out once
+    // as Create comes up (a tap, ctm_keyboard_device::pulse_key), and the
+    // chord drops it as it drops a step.
+    // ⓘ Only in a config that binds a button to Window Select, so a Tab held
+    // down in a game still holds. Only a key: a modifier alone is held for
+    // what it modifies, and a click, the on-screen keyboard or a pad button
+    // are no key. Not with rapid fire, which repeats a held button.
+    const KeyName *createTap = nullptr;
+    {
+        char name[32];
+        snprintf(name, sizeof(name), "rebind_%d", kBtnSelect);
+        const std::string code = device_config_str(section.c_str(), name);
+        snprintf(name, sizeof(name), "turbo_%d", kBtnSelect);
+        const KeyName *k = nullptr;
+        if (!code.empty() && device_config_int(section.c_str(), name, 0) <= 0 &&
+            binding::pad_button_for(code) == binding::kNotAPadButton &&
+            binding::osk_program_for(code) < 0 && mouse_action_for(code) == kMouseNone) {
+            k = key_for(code);
+        }
+        for (int b = 0; k != nullptr && k->usage != 0 && b < kButtonCount; ++b) {
+            snprintf(name, sizeof(name), "rebind_%d", b);
+            if (window_select::step_of(device_config_str(section.c_str(), name)) != 0) {
+                createTap = k;
+                break;
+            }
+        }
+    }
 
     for (int i = 0; i < kButtonCount; ++i) {
         // ⛔⛔ A TRIGGER BOUND THROUGH THE GESTURE IS NOT ALSO BOUND HERE.
@@ -1231,6 +1263,37 @@ inline void apply(const void *deviceKey,
                 if (release && (ws.pending & bit) != 0) {
                     ws.pending &= ~bit;
                     window_select::step(ws.state, dir, wsNow);
+                }
+                continue;
+            }
+            // ⭐ CREATE'S KEY, AS CREATE COMES UP (above the loop): pressed, it
+            // waits, and let go, it goes out once, unless the chord was made in
+            // between. With Windows' picker up, the release does what a bound
+            // button's press does then: Enter picks and Escape cancels, neither
+            // then sent; Tab and the arrows go out with Alt (Tab steps the
+            // picker); anything else lets Alt go, and goes out once it is up.
+            if (i == kBtnSelect && createTap != nullptr) {
+                if (press && !ws.chord) ws.pending |= bit;
+                if (release && (ws.pending & bit) != 0) {
+                    ws.pending &= ~bit;
+                    bool now = true;
+                    if (window_select::active(ws.state)) {
+                        const window_select::Other what = window_select::classify(code);
+                        if (window_select::other_press(ws.state, what, wsNow)) {
+                            now = false;
+                        } else if (what == window_select::Other::LetGo) {
+                            ws.waitForAlt |= bit;
+                            now = false;
+                        }
+                    } else if (ws.state.alt) {
+                        ws.waitForAlt |= bit;      // Alt on its way up: after it
+                        now = false;
+                    }
+                    if (now) ctm_keyboard_device::pulse_key(createTap->modifier, createTap->usage);
+                }
+                if ((ws.waitForAlt & bit) != 0 && !ws.state.alt) {
+                    ws.waitForAlt &= ~bit;
+                    ctm_keyboard_device::pulse_key(createTap->modifier, createTap->usage);
                 }
                 continue;
             }
