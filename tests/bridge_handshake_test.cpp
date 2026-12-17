@@ -419,6 +419,40 @@ int run_bridge_handshake_tests()
             CTM_CHECK_EQ(opened.load(), 1);
         }
 
+        // ⭐ THE TV'S CURSOR, BOTH WAYS (input/mouse_route.inl): the TV says
+        // its cursor is on or off, and a controller's mouse goes to it as a
+        // POINTER, whose bytes the TV reads as they are laid out here.
+        section("bridge handshake: the TV's cursor is off until the TV says on, then follows what it says");
+        {
+            CTM_CHECK(!b.backend->tv_cursor_on());
+            CTM_CHECK(tv.send_msg(proto::MsgTvCursor, 0, 0, {1, 0, 0, 0}));
+            const auto onBy = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+            while (!b.backend->tv_cursor_on() && std::chrono::steady_clock::now() < onBy) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            }
+            CTM_CHECK(b.backend->tv_cursor_on());
+            CTM_CHECK(tv.send_msg(proto::MsgTvCursor, 0, 0, {0, 0, 0, 0}));
+            const auto offBy = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+            while (b.backend->tv_cursor_on() && std::chrono::steady_clock::now() < offBy) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            }
+            CTM_CHECK(!b.backend->tv_cursor_on());
+        }
+
+        section("bridge handshake: a controller's mouse reaches the TV as a POINTER of eight bytes, little-endian");
+        {
+            std::wstring err;
+            CTM_CHECK(b.backend->send_pointer(-300, 5, 0x05, -2, &err));
+            proto::Header ph = {};
+            std::vector<uint8_t> pointer;
+            CTM_CHECK(tv.recv_msg(&ph, &pointer));
+            CTM_CHECK_EQ(static_cast<int>(ph.type), static_cast<int>(proto::MsgPointer));
+            CTM_CHECK_EQ(ph.flags & proto::kFlagOk, proto::kFlagOk);
+            // dx -300 (0xFED4), dy 5, left and middle held, the wheel 2 down,
+            // and the two reserved bytes.
+            CTM_CHECK(pointer == std::vector<uint8_t>({0xD4, 0xFE, 0x05, 0x00, 0x05, 0xFE, 0x00, 0x00}));
+        }
+
         section("bridge handshake: a stop ends the link");
         {
             b.backend->stop();
@@ -474,6 +508,53 @@ int run_bridge_handshake_tests()
         CTM_CHECK_EQ(static_cast<int>(first.type), static_cast<int>(proto::MsgHostConfig));
         asking.store(false);
         asker.join();
+        b.finish();
+        again.close();
+    }
+
+    // ⭐ A TV that comes back says its cursor again (mouse_route.inl): until
+    // then the controllers' mouse is Windows', whatever the last TV said.
+    section("bridge handshake: a reconnect forgets the TV's cursor until the TV says it again");
+    {
+        Started b;
+        FakeTv tv;
+        bool connected = false;
+        for (int attempt = 40; attempt < 45 && !connected; ++attempt) {
+            b.finish();
+            b.launch(pick_port(attempt), [](bridgetest::BridgeBackend &backend) {
+                backend.set_session_timeouts(5000, 3000);
+            });
+            connected = tv.connect_to(b.port, 1500);
+        }
+        CTM_CHECK(connected);
+        CTM_CHECK(tv.send_msg(proto::MsgHello, 0, 0, hello_payload()));
+        proto::Header h = {};
+        std::vector<uint8_t> payload;
+        CTM_CHECK(tv.recv_msg(&h, &payload));
+        CTM_CHECK(b.wait_started(2000));
+        CTM_CHECK(tv.send_msg(proto::MsgTvCursor, 0, 0, {1, 0, 0, 0}));
+        const auto onBy = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+        while (!b.backend->tv_cursor_on() && std::chrono::steady_clock::now() < onBy) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        CTM_CHECK(b.backend->tv_cursor_on());
+
+        tv.close();                                   // the TV drops off...
+        std::this_thread::sleep_for(std::chrono::milliseconds(150));
+        FakeTv again;
+        CTM_CHECK(again.connect_to(b.port, 1500));    // ...and comes back
+        std::this_thread::sleep_for(std::chrono::milliseconds(200));   // HELLO takes a while
+        CTM_CHECK(again.send_msg(proto::MsgHello, 0, 0, hello_payload()));
+        CTM_CHECK(again.recv_msg(&h, &payload));
+        CTM_CHECK_EQ(static_cast<int>(h.type), static_cast<int>(proto::MsgHostConfig));
+        // ⓘ Off because it was forgotten, not because the handshake is not
+        // done yet on this side: wait for the link first.
+        const auto readyBy = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+        while (!b.backend->link_ready() && std::chrono::steady_clock::now() < readyBy) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        CTM_CHECK(b.backend->link_ready());
+        CTM_CHECK(!b.backend->tv_cursor_on());
         b.finish();
         again.close();
     }
