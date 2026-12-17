@@ -229,6 +229,7 @@ carry it; upstream's own history is unchanged.
 | 2026-11-19 | The setup mends a PC where an older setup, this one up to 231 or the public 0.2.0, ran usbip-win2's setup over Vibepollo's driver and left two host controllers, so it never bridged: it removes usbip-win2 with usbip-win2's own uninstaller, which takes away every host controller and driver package of it, and then installs it again. A controller still there after the uninstaller goes at the next restart, and the setup asks for that restart and a second run | `bc8187d`, merge `2168fc3` |
 | 2026-11-25 | The setup finds Rubylight, which keeps its settings in ProgramData rather than beside its service's program, so on a PC with Rubylight it offers to start DS5-USBIP with each stream, and an uninstall takes the entry out: the entry left behind had stopped Rubylight starting any stream. Every word the setup says about the stream host names the one it found: Rubylight, Vibepollo, Vibeshine or Sunshine | `d3dde76`, merge `daa4146` |
 | 2026-12-16 | Window Select steps as its button comes up, not as it goes down, as aurora-tv's own L1 and R1 do, and steps nothing while the TV's overlay chord is made (L1, R1, Create and Options held together): in Desktop Mode the TV reads a bridged pad too, and holding L1 and R1 for the chord opened Windows' window picker on the PC | `8d1a3f5`, merge `73e1e99` |
+| 2026-12-16 | In a config with Window Select, a key bound to Create goes out once as Create comes up, not as it goes down, and not at all while the TV's overlay chord is made: default_windows_config binds Create to Tab, and holding Create for the chord sent a Tab to the PC. A config without Window Select, a modifier alone and rapid fire still hold the key | `d02ffb2`, `7888800`, merge `0c378ec` |
 
 ## Files changed
 
@@ -244,7 +245,7 @@ of 0.9.7.7, with its usbip.exe and the files that loads).
  .github/ISSUE_TEMPLATE/config.yml             |     5 +
  .github/ISSUE_TEMPLATE/feature-request.yml    |    22 +
  .gitignore                                    |    43 +-
- CHANGES.md                                    |   522 +
+ CHANGES.md                                    |   523 +
  LINK                                          |     0
  README.md                                     |   307 +-
  THIRD-PARTY-NOTICES.txt                       |   627 +
@@ -389,7 +390,7 @@ of 0.9.7.7, with its usbip.exe and the files that loads).
  src/capture/ctm_stream_protocol.h             |    91 -
  src/capture/main.cpp                          |  3695 -----
  src/config/auto_link_store.inl                |   120 +
- src/config/config_presets.inl                 |   617 +
+ src/config/config_presets.inl                 |   618 +
  src/config/config_store.inl                   |   892 +
  src/config/config_watcher.inl                 |   172 +
  src/config/controller_settings.inl            |   214 +
@@ -415,12 +416,12 @@ of 0.9.7.7, with its usbip.exe and the files that loads).
  src/input/mouse_held.inl                      |    99 +
  src/input/osk.inl                             |   228 +
  src/input/pad_press.inl                       |   116 +
- src/input/rebind.inl                          |  1612 ++
+ src/input/rebind.inl                          |  1675 ++
  src/input/stick_mouse.inl                     |   485 +
  src/input/touch_mouse.inl                     |  1707 ++
  src/input/trigger_click.inl                   |   864 +
  src/input/trigger_effect.inl                  |   637 +
- src/input/window_select.inl                   |   193 +
+ src/input/window_select.inl                   |   195 +
  src/log/capped_log.inl                        |   117 +
  src/log/device_log.inl                        |   233 +
  src/main.cpp                                  |  1245 +-
@@ -478,7 +479,7 @@ of 0.9.7.7, with its usbip.exe and the files that loads).
  tests/quick_switch_test.cpp                   |   692 +
  tests/quit_request_test.cpp                   |    86 +
  tests/read_deadline_test.cpp                  |    50 +
- tests/rebind_test.cpp                         |   997 ++
+ tests/rebind_test.cpp                         |  1162 ++
  tests/rest_parser_test.cpp                    |   252 +
  tests/rest_shared_section_test.cpp            |    79 +
  tests/rumble_floor_test.cpp                   |    87 +
@@ -518,5 +519,5 @@ of 0.9.7.7, with its usbip.exe and the files that loads).
  tools/sbc-golden-gen/ffmpeg_side.cpp          |   117 +
  tools/sbc-golden-gen/ffmpeg_side.h            |    15 +
  tools/sbc-golden-gen/main.cpp                 |   131 +
- 279 files changed, 90826 insertions(+), 6138 deletions(-)
+ 279 files changed, 91058 insertions(+), 6138 deletions(-)
 ```
