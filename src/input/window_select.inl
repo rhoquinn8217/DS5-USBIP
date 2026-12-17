@@ -11,6 +11,9 @@
 // ⭐ WHAT IT DOES, as the TV's does:
 //   - WindowSelectNext: Alt goes down and stays, then Tab; again, Tab again.
 //   - WindowSelectBack: the same with Shift+Tab, back through the picker.
+//   - ⭐ Each step as its button comes up, not as it goes down (rhoquinn8217,
+//     2026-12-16), and none while the TV's overlay chord, which holds L1 and
+//     R1, is made: rebind.inl decides when, step() below is the step.
 //   - While Alt is held, another bound button acts by what it is bound to:
 //       Enter        picks the window: Alt goes up, and no Enter is sent;
 //       Escape       cancels: Esc with Alt held, then Alt up;
@@ -98,8 +101,9 @@ inline bool active(const State &s)
     return s.alt && !s.letGo && s.letGoAt == 0;
 }
 
-// A press of a Window Select button: Alt down first, alone for a gap, and the
-// step queued. ⓘ One pressed while Alt is on its way up takes it back.
+// A step, as a Window Select button comes up (rebind.inl): Alt down first,
+// alone for a gap, and the step queued. ⓘ One while Alt is on its way up
+// takes it back.
 inline void step(State &s, int dir, long long nowMs)
 {
     if (!s.alt) {

@@ -252,6 +252,7 @@ using ctm_rebind::kBtnR1;
 using ctm_rebind::kBtnL2;
 using ctm_rebind::kBtnR2;
 using ctm_rebind::kBtnStart;
+using ctm_rebind::kBtnSelect;
 using ctm_rebind::kBtnDpadUp;
 using ctm_rebind::kBtnR3;
 using ctm_rebind::kBtnHome;
@@ -840,17 +841,27 @@ int run_rebind_tests()
         }
     };
 
-    section("rebinder: Window Select holds Alt, a Tab a press, and Cross bound to Enter picks without sending Enter");
+    section("rebinder: Window Select steps as its button comes up, Alt held and a Tab, and Cross bound to Enter picks without sending Enter");
     {
         reset();
         g_strings["ds5.rebind_5"] = "WindowSelectNext";
         g_strings["ds5.rebind_0"] = "Enter";
-        const std::vector<uint8_t> down = send(kPadA, pressing({kBtnR1}));
-        CTM_CHECK(!game_sees(down, kBtnR1));
-        CTM_CHECK(alt_down(kPadA));                       // Alt first, at once
+        // ⭐ Held, it steps nothing yet (rhoquinn8217, 2026-12-16: "trigger on
+        // button up rather than button down"), and the game never sees it.
+        bool gameSaw = false, steppedWhileHeld = false;
+        for (int n = 0; n < 20; ++n) {
+            const std::vector<uint8_t> down = send(kPadA, pressing({kBtnR1}));
+            if (game_sees(down, kBtnR1)) gameSaw = true;
+            if (alt_down(kPadA) || has_key(kPadA, 0x2B)) steppedWhileHeld = true;
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        CTM_CHECK(!gameSaw);
+        CTM_CHECK(!steppedWhileHeld);
+        send(kPadA, at_rest());
+        CTM_CHECK(alt_down(kPadA));                       // let go: Alt first, at once
         bool sawTab = false;
-        for (int n = 0; n < 60; ++n) {
-            send(kPadA, n < 10 ? pressing({kBtnR1}) : at_rest());
+        for (int n = 0; n < 50; ++n) {
+            send(kPadA, at_rest());
             if (has_key(kPadA, 0x2B)) sawTab = true;
             std::this_thread::sleep_for(std::chrono::milliseconds(5));
         }
@@ -912,6 +923,73 @@ int run_rebind_tests()
         }
         CTM_CHECK(sawKey && !keyWithAlt);
         CTM_CHECK(!alt_down(kPadA));
+    }
+
+    // ⭐⭐ THE TV'S OVERLAY CHORD STEPS NOTHING (rhoquinn8217, 2026-12-16:
+    // "This allows the overlay chord to be pressed without switching windows
+    // when desktop mode is on"): L1, R1, Create and Options held together,
+    // with L1, R1 and Create bound as default_windows_config binds them.
+    // ⓘ Create's Tab goes out as before; only Window Select is looked at.
+    auto desktop_shoulders = []() {
+        g_strings["ds5.rebind_4"] = "WindowSelectBack";
+        g_strings["ds5.rebind_5"] = "WindowSelectNext";
+        g_strings["ds5.rebind_8"] = "Tab";
+    };
+
+    section("rebinder: the TV's overlay chord steps nothing: L1 and R1 held, then Create and Options, then all let go");
+    {
+        reset();
+        desktop_shoulders();
+        settle(pressing({kBtnL1, kBtnR1}), 10);
+        settle(pressing({kBtnL1, kBtnR1, kBtnSelect}), 5);
+        settle(pressing({kBtnL1, kBtnR1, kBtnSelect, kBtnStart}), 20);
+        settle(pressing({kBtnL1, kBtnR1}), 5);           // Create and Options up first
+        settle(pressing({kBtnR1}), 5);
+        settle(at_rest(), 60);
+        CTM_CHECK(!said("window select: Alt down"));
+        CTM_CHECK(!alt_down(kPadA));
+        // ⓘ And let go the other way round, L1 and R1 first.
+        reset();
+        desktop_shoulders();
+        settle(pressing({kBtnL1, kBtnR1}), 10);
+        settle(pressing({kBtnL1, kBtnR1, kBtnSelect, kBtnStart}), 20);
+        settle(pressing({kBtnSelect, kBtnStart}), 5);
+        settle(at_rest(), 60);
+        CTM_CHECK(!said("window select: Alt down"));
+        CTM_CHECK(!alt_down(kPadA));
+    }
+
+    section("rebinder: L1 and R1 held together without Create and Options are no chord: each steps as it comes up");
+    {
+        reset();
+        desktop_shoulders();
+        settle(pressing({kBtnL1, kBtnR1}), 10);
+        CTM_CHECK(!alt_down(kPadA));
+        bool sawBack = false, sawNext = false;
+        for (int n = 0; n < 80; ++n) {
+            send(kPadA, n < 20 ? pressing({kBtnR1}) : at_rest());   // L1 up, then R1
+            if (has_key(kPadA, 0x2B)) {
+                if ((mods_of(kPadA) & 0x02) != 0) sawBack = true; else sawNext = true;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        CTM_CHECK(sawBack && sawNext);
+        CTM_CHECK(alt_down(kPadA));
+    }
+
+    section("rebinder: after the chord, a press while any of it is still held steps nothing; once it is all up, L1 steps again");
+    {
+        reset();
+        desktop_shoulders();
+        settle(pressing({kBtnL1, kBtnR1, kBtnSelect, kBtnStart}), 10);
+        settle(pressing({kBtnR1, kBtnSelect}), 5);         // L1 and Options up
+        settle(pressing({kBtnL1, kBtnR1, kBtnSelect}), 5); // L1 down again
+        settle(pressing({kBtnR1, kBtnSelect}), 5);         // and up
+        settle(at_rest(), 40);
+        CTM_CHECK(!said("window select: Alt down"));
+        settle(pressing({kBtnL1}), 5);
+        settle(at_rest(), 5);
+        CTM_CHECK(alt_down(kPadA));
     }
 
     reset();

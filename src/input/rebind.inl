@@ -37,11 +37,16 @@ inline std::mutex g_turboMutex;
 
 // ⭐ WINDOW SELECT, EACH PAD ITS OWN (window_select.inl): its Alt and the keys
 // on their way, the bound buttons held on the report before (for their
-// presses), the buttons held back while held (Enter picked, Escape cancelled),
-// those waiting for Alt to go up (anything else), and the touchpad's press.
+// presses and their releases), its own buttons down and waiting to step as
+// they come up, whether the TV's overlay chord was made (nothing steps until
+// all of it is up), the buttons held back while held (Enter picked, Escape
+// cancelled), those waiting for Alt to go up (anything else), and the
+// touchpad's press.
 struct WindowSelectPad {
     window_select::State state;
     uint32_t heldBefore = 0;
+    uint32_t pending = 0;
+    bool chord = false;
     uint32_t holdBack = 0;
     uint32_t waitForAlt = 0;
     bool touchBefore = false;
@@ -1072,6 +1077,30 @@ inline void apply(const void *deviceKey,
         }
         ws.touchBefore = touchNow;
     }
+    // ⭐⭐ THE TV'S OVERLAY CHORD STEPS NOTHING (rhoquinn8217, 2026-12-16: *"In
+    // Desktop mode, L1 and R1 window switch functionality should trigger on
+    // button up rather than button down. This allows the overlay chord to be
+    // pressed without switching windows when desktop mode is on."*). The
+    // chord is L1, R1, Create and Options held together (aurora-tv's
+    // QUIT_BUTTONS), and in Desktop Mode the TV reads a pad that is bridged
+    // here, so this sees the chord as well. L1 and R1 go down first, and a
+    // step taken as they went down opened Windows' picker on the PC.
+    // ➡️ As the TV's own L1 and R1 do it (its lock_keys.c, LOCK_CHORD): a
+    // Window Select button steps as it comes up (in the loop below), and once
+    // all four are down together nothing steps, neither what is held then nor
+    // anything pressed again, until all four are up.
+    {
+        const bool l1 = is_pressed(*layout, data, len, kBtnL1);
+        const bool r1 = is_pressed(*layout, data, len, kBtnR1);
+        const bool create = is_pressed(*layout, data, len, kBtnSelect);
+        const bool options = is_pressed(*layout, data, len, kBtnStart);
+        if (l1 && r1 && create && options) {
+            ws.chord = true;
+            ws.pending = 0;
+        } else if (!l1 && !r1 && !create && !options) {
+            ws.chord = false;
+        }
+    }
 
     for (int i = 0; i < kButtonCount; ++i) {
         // ⛔⛔ A TRIGGER BOUND THROUGH THE GESTURE IS NOT ALSO BOUND HERE.
@@ -1188,15 +1217,25 @@ inline void apply(const void *deviceKey,
         // another bound button's press acts by what it is bound to: Enter and
         // Escape held back while held (they picked or cancelled), anything that
         // lets Alt go waiting until Alt is up, the rest as ever.
+        // ⭐ IT STEPS AS IT COMES UP, NOT AS IT GOES DOWN (rhoquinn8217,
+        // 2026-12-16; the overlay chord, above the loop): pressed, it waits,
+        // and let go, it steps, unless the chord was made in between.
         {
             const uint32_t bit = 1u << i;
             const bool press = held && (ws.heldBefore & bit) == 0;
+            const bool release = !held && (ws.heldBefore & bit) != 0;
             if (held) ws.heldBefore |= bit; else ws.heldBefore &= ~bit;
             const int dir = window_select::step_of(code);
             if (dir != 0) {
-                if (press) window_select::step(ws.state, dir, wsNow);
+                if (press && !ws.chord) ws.pending |= bit;
+                if (release && (ws.pending & bit) != 0) {
+                    ws.pending &= ~bit;
+                    window_select::step(ws.state, dir, wsNow);
+                }
                 continue;
             }
+            // ⓘ Bound to something else now: a press it had waiting is no step.
+            ws.pending &= ~bit;
             if (!held) {
                 ws.holdBack &= ~bit;
                 ws.waitForAlt &= ~bit;
@@ -1321,7 +1360,8 @@ inline void apply(const void *deviceKey,
     }
     {
         std::lock_guard<std::mutex> lock(g_windowSelectMutex);
-        if (wsKeys.alt || ws.heldBefore != 0 || ws.holdBack != 0 || ws.waitForAlt != 0 || ws.touchBefore) {
+        if (wsKeys.alt || ws.heldBefore != 0 || ws.pending != 0 || ws.chord ||
+            ws.holdBack != 0 || ws.waitForAlt != 0 || ws.touchBefore) {
             g_windowSelect[deviceKey] = ws;
         } else {
             g_windowSelect.erase(deviceKey);

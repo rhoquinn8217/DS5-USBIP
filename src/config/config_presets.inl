@@ -407,6 +407,9 @@ inline const Setting kL2GyroStickAiming[] = {
 // unbound (their word: *"Triangle should just be unset"*, *"No buttons should
 // be bound to legend or cursor"*), and right click stays the two-finger tap
 // (*"Right click should be two finger tap"*).
+// ⭐ L1 and R1 step as they come up, so holding them for the TV's overlay
+// chord steps nothing (rhoquinn8217, 2026-12-16; rebind.inl). The values are
+// unchanged, so every copy has it, edited or not.
 // ⓘ A copy made before keeps what it had until default_config::ensure brings
 // it up to date, and only if nobody edited it (kDefaultWindowsConfigV1).
 inline const Setting kDefaultWindowsConfig[] = {
@@ -414,8 +417,8 @@ inline const Setting kDefaultWindowsConfig[] = {
     { "rebind_1",  "Escape" },              /* circle */
     { "rebind_2",  "KeyboardDS5_USBIP" },   /* square -- our on-screen keyboard */
     /* ⓘ No rebind_3: Triangle is left blank (their word). */
-    { "rebind_4",  "WindowSelectBack" },    /* l1 -- Alt+Shift+Tab, Alt held */
-    { "rebind_5",  "WindowSelectNext" },    /* r1 -- Alt+Tab, Alt held */
+    { "rebind_4",  "WindowSelectBack" },    /* l1 -- Alt+Shift+Tab as it comes up, Alt held */
+    { "rebind_5",  "WindowSelectNext" },    /* r1 -- Alt+Tab as it comes up, Alt held */
     { "rebind_8",  "Tab" },                 /* create */
     { "rebind_12", "ArrowUp" },
     { "rebind_13", "ArrowDown" },
