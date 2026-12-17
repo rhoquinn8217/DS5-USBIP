@@ -952,6 +952,20 @@ int run_rebind_tests()
         g_strings["ds5.rebind_8"] = "Tab";
     };
     auto taps = []() { return static_cast<int>(ctm_keyboard_device::g_taps.size()); };
+    // ⓘ The first tap, read only when there is one: a missing tap fails a
+    // check, where reading past the end stops a debug build on a dialog.
+    // -1 is no tap.
+    auto first_tap = []() {
+        return ctm_keyboard_device::g_taps.empty() ? -1
+             : static_cast<int>(ctm_keyboard_device::g_taps[0].usage);
+    };
+    auto first_tap_mods = []() {
+        return ctm_keyboard_device::g_taps.empty() ? -1
+             : static_cast<int>(ctm_keyboard_device::g_taps[0].modifier);
+    };
+    auto first_tap_with_alt = []() {
+        return !ctm_keyboard_device::g_taps.empty() && ctm_keyboard_device::g_taps[0].withAlt;
+    };
 
     section("rebinder: the TV's overlay chord steps nothing and sends no Tab: L1 and R1 held, then Create and Options, then all let go");
     {
@@ -996,9 +1010,9 @@ int run_rebind_tests()
         CTM_CHECK_EQ(taps(), 0);
         send(kPadA, at_rest());
         CTM_CHECK_EQ(taps(), 1);
-        CTM_CHECK_EQ(static_cast<int>(ctm_keyboard_device::g_taps[0].usage), 0x2B);
-        CTM_CHECK_EQ(static_cast<int>(ctm_keyboard_device::g_taps[0].modifier), 0);
-        CTM_CHECK(!ctm_keyboard_device::g_taps[0].withAlt);
+        CTM_CHECK_EQ(first_tap(), 0x2B);
+        CTM_CHECK_EQ(first_tap_mods(), 0);
+        CTM_CHECK(!first_tap_with_alt());
         settle(at_rest(), 5);
         CTM_CHECK_EQ(taps(), 1);                          // once
         CTM_CHECK(!alt_down(kPadA));
@@ -1052,8 +1066,8 @@ int run_rebind_tests()
         CTM_CHECK_EQ(taps(), 0);
         send(kPadA, at_rest());
         CTM_CHECK_EQ(taps(), 1);
-        CTM_CHECK_EQ(static_cast<int>(ctm_keyboard_device::g_taps[0].usage), 0x2B);
-        CTM_CHECK(ctm_keyboard_device::g_taps[0].withAlt);
+        CTM_CHECK_EQ(first_tap(), 0x2B);
+        CTM_CHECK(first_tap_with_alt());
         settle(at_rest(), 10);
         CTM_CHECK(alt_down(kPadA));                       // the picker stays up
     }
@@ -1072,8 +1086,8 @@ int run_rebind_tests()
         settle(at_rest(), 40);
         CTM_CHECK(!alt_down(kPadA));
         CTM_CHECK_EQ(taps(), 1);
-        CTM_CHECK_EQ(static_cast<int>(ctm_keyboard_device::g_taps[0].usage), 0x04);
-        CTM_CHECK(!ctm_keyboard_device::g_taps[0].withAlt);
+        CTM_CHECK_EQ(first_tap(), 0x04);
+        CTM_CHECK(!first_tap_with_alt());
         // ⓘ And bound to Escape, it cancels as it comes up: Esc with Alt, then
         // Alt up, and no Esc of its own.
         reset();
