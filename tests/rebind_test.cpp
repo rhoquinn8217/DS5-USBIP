@@ -150,6 +150,19 @@ inline bool holds_for(const void *deviceKey)
 }
 inline void release_all() { g_perDevice.clear(); }
 inline void forget_device(const void *deviceKey) { g_perDevice.erase(deviceKey); }
+// ⓘ A tap: one press and release, which the real keyboard times by its own
+// clock. Kept in order, each with the Alt held on the pad's own level as it
+// was asked for, so a check can say whether a key went out with Alt.
+struct Tap { uint8_t modifier; uint8_t usage; bool withAlt; };
+std::vector<Tap> g_taps;
+const void *g_tapPad = nullptr;   // whose Alt a tap is read against
+inline void pulse_key(uint8_t modifier, uint8_t usage)
+{
+    bool alt = false;
+    const auto it = g_perDevice.find(g_tapPad);
+    if (it != g_perDevice.end()) alt = (it->second.first & 0x04) != 0;
+    g_taps.push_back(Tap{modifier, usage, alt});
+}
 }  // namespace ctm_keyboard_device
 
 // ---- The virtual mouse: each pad's buttons, and every publish counted.
@@ -351,6 +364,8 @@ void reset()
     send(kPadA, at_rest());
     send(kPadB, at_rest());
     ctm_keyboard_device::g_perDevice.clear();
+    ctm_keyboard_device::g_taps.clear();
+    ctm_keyboard_device::g_tapPad = kPadA;
     ctm_mouse_device::g_buttonsFor.clear();
     ctm_mouse_device::g_publishes.clear();
     ctm_mouse_device::g_wheel = 0;
@@ -929,34 +944,168 @@ int run_rebind_tests()
     // "This allows the overlay chord to be pressed without switching windows
     // when desktop mode is on"): L1, R1, Create and Options held together,
     // with L1, R1 and Create bound as default_windows_config binds them.
-    // ⓘ Create's Tab goes out as before; only Window Select is looked at.
+    // ⭐ And Create's Tab goes out as Create comes up, a tap, and the chord
+    // sends none (rhoquinn8217, 2026-12-16: "yes to Create's Tab").
     auto desktop_shoulders = []() {
         g_strings["ds5.rebind_4"] = "WindowSelectBack";
         g_strings["ds5.rebind_5"] = "WindowSelectNext";
         g_strings["ds5.rebind_8"] = "Tab";
     };
+    auto taps = []() { return static_cast<int>(ctm_keyboard_device::g_taps.size()); };
+    // ⓘ The first tap, read only when there is one: a missing tap fails a
+    // check, where reading past the end stops a debug build on a dialog.
+    // -1 is no tap.
+    auto first_tap = []() {
+        return ctm_keyboard_device::g_taps.empty() ? -1
+             : static_cast<int>(ctm_keyboard_device::g_taps[0].usage);
+    };
+    auto first_tap_mods = []() {
+        return ctm_keyboard_device::g_taps.empty() ? -1
+             : static_cast<int>(ctm_keyboard_device::g_taps[0].modifier);
+    };
+    auto first_tap_with_alt = []() {
+        return !ctm_keyboard_device::g_taps.empty() && ctm_keyboard_device::g_taps[0].withAlt;
+    };
 
-    section("rebinder: the TV's overlay chord steps nothing: L1 and R1 held, then Create and Options, then all let go");
+    section("rebinder: the TV's overlay chord steps nothing and sends no Tab: L1 and R1 held, then Create and Options, then all let go");
     {
         reset();
         desktop_shoulders();
         settle(pressing({kBtnL1, kBtnR1}), 10);
         settle(pressing({kBtnL1, kBtnR1, kBtnSelect}), 5);
+        CTM_CHECK(!has_key(kPadA, 0x2B));                 // Create down: no Tab
         settle(pressing({kBtnL1, kBtnR1, kBtnSelect, kBtnStart}), 20);
+        CTM_CHECK(!has_key(kPadA, 0x2B));
         settle(pressing({kBtnL1, kBtnR1}), 5);           // Create and Options up first
         settle(pressing({kBtnR1}), 5);
         settle(at_rest(), 60);
         CTM_CHECK(!said("window select: Alt down"));
         CTM_CHECK(!alt_down(kPadA));
-        // ⓘ And let go the other way round, L1 and R1 first.
+        CTM_CHECK_EQ(taps(), 0);
+        // ⓘ And let go the other way round, L1 and R1 first, Create last.
         reset();
         desktop_shoulders();
         settle(pressing({kBtnL1, kBtnR1}), 10);
         settle(pressing({kBtnL1, kBtnR1, kBtnSelect, kBtnStart}), 20);
         settle(pressing({kBtnSelect, kBtnStart}), 5);
+        settle(pressing({kBtnSelect}), 5);
         settle(at_rest(), 60);
         CTM_CHECK(!said("window select: Alt down"));
         CTM_CHECK(!alt_down(kPadA));
+        CTM_CHECK_EQ(taps(), 0);
+    }
+
+    section("rebinder: in a config with Window Select, Create's Tab goes out once as Create comes up, and the game never sees Create");
+    {
+        reset();
+        desktop_shoulders();
+        bool gameSaw = false, heldTab = false;
+        for (int n = 0; n < 20; ++n) {
+            const std::vector<uint8_t> down = send(kPadA, pressing({kBtnSelect}));
+            if (game_sees(down, kBtnSelect)) gameSaw = true;
+            if (has_key(kPadA, 0x2B)) heldTab = true;
+        }
+        CTM_CHECK(!gameSaw);
+        CTM_CHECK(!heldTab);
+        CTM_CHECK_EQ(taps(), 0);
+        send(kPadA, at_rest());
+        CTM_CHECK_EQ(taps(), 1);
+        CTM_CHECK_EQ(first_tap(), 0x2B);
+        CTM_CHECK_EQ(first_tap_mods(), 0);
+        CTM_CHECK(!first_tap_with_alt());
+        settle(at_rest(), 5);
+        CTM_CHECK_EQ(taps(), 1);                          // once
+        CTM_CHECK(!alt_down(kPadA));
+        CTM_CHECK(keys_are(kPadA, {}));
+        // ⓘ Window Select on a button after Create's counts too: the d-pad's right.
+        reset();
+        g_strings["ds5.rebind_15"] = "WindowSelectNext";
+        g_strings["ds5.rebind_8"] = "Tab";
+        send(kPadA, pressing({kBtnSelect}));
+        CTM_CHECK(!has_key(kPadA, 0x2B));
+        send(kPadA, at_rest());
+        CTM_CHECK_EQ(taps(), 1);
+    }
+
+    section("rebinder: Create bound to Tab holds Tab while held, as ever, in a config without Window Select, with a modifier alone, and with rapid fire");
+    {
+        reset();
+        g_strings["ds5.rebind_8"] = "Tab";
+        send(kPadA, pressing({kBtnSelect}));
+        CTM_CHECK(keys_are(kPadA, {0x2B}));
+        send(kPadA, at_rest());
+        CTM_CHECK(keys_are(kPadA, {}));
+        CTM_CHECK_EQ(taps(), 0);
+        // ⓘ A modifier alone is held for what it modifies, Window Select or not.
+        reset();
+        desktop_shoulders();
+        g_strings["ds5.rebind_8"] = "ShiftLeft";
+        send(kPadA, pressing({kBtnSelect}));
+        CTM_CHECK((mods_of(kPadA) & 0x02) != 0);
+        send(kPadA, at_rest());
+        CTM_CHECK_EQ(static_cast<int>(mods_of(kPadA)), 0);
+        CTM_CHECK_EQ(taps(), 0);
+        // ⓘ Rapid fire repeats a held button, so it keeps the button held.
+        reset();
+        desktop_shoulders();
+        g_ints["ds5.turbo_8"] = 50;
+        send(kPadA, pressing({kBtnSelect}));
+        CTM_CHECK(keys_are(kPadA, {0x2B}));
+        send(kPadA, at_rest());
+        CTM_CHECK_EQ(taps(), 0);
+    }
+
+    section("rebinder: with Windows' picker up, Create's Tab steps it as Create comes up, Alt still held");
+    {
+        reset();
+        desktop_shoulders();
+        settle(pressing({kBtnR1}), 3);
+        settle(at_rest(), 40);                            // R1 up: Alt down, a Tab
+        CTM_CHECK(alt_down(kPadA));
+        settle(pressing({kBtnSelect}), 10);
+        CTM_CHECK_EQ(taps(), 0);
+        send(kPadA, at_rest());
+        CTM_CHECK_EQ(taps(), 1);
+        CTM_CHECK_EQ(first_tap(), 0x2B);
+        CTM_CHECK(first_tap_with_alt());
+        settle(at_rest(), 10);
+        CTM_CHECK(alt_down(kPadA));                       // the picker stays up
+    }
+
+    section("rebinder: with Windows' picker up, Create bound to a letter lets Alt go as Create comes up, and the letter goes out after it");
+    {
+        reset();
+        desktop_shoulders();
+        g_strings["ds5.rebind_8"] = "KeyA";
+        settle(pressing({kBtnR1}), 3);
+        settle(at_rest(), 40);
+        CTM_CHECK(alt_down(kPadA));
+        settle(pressing({kBtnSelect}), 5);
+        CTM_CHECK(alt_down(kPadA));                       // held: nothing yet
+        CTM_CHECK_EQ(taps(), 0);
+        settle(at_rest(), 40);
+        CTM_CHECK(!alt_down(kPadA));
+        CTM_CHECK_EQ(taps(), 1);
+        CTM_CHECK_EQ(first_tap(), 0x04);
+        CTM_CHECK(!first_tap_with_alt());
+        // ⓘ And bound to Escape, it cancels as it comes up: Esc with Alt, then
+        // Alt up, and no Esc of its own.
+        reset();
+        desktop_shoulders();
+        g_strings["ds5.rebind_8"] = "Escape";
+        settle(pressing({kBtnR1}), 3);
+        settle(at_rest(), 40);
+        settle(pressing({kBtnSelect}), 5);
+        CTM_CHECK(alt_down(kPadA));
+        bool escWithAlt = false;
+        for (int n = 0; n < 40; ++n) {
+            send(kPadA, at_rest());
+            if (has_key(kPadA, 0x29) && alt_down(kPadA)) escWithAlt = true;
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        CTM_CHECK(escWithAlt);
+        CTM_CHECK(!alt_down(kPadA));
+        CTM_CHECK_EQ(taps(), 0);
     }
 
     section("rebinder: L1 and R1 held together without Create and Options are no chord: each steps as it comes up");
@@ -990,6 +1139,22 @@ int run_rebind_tests()
         settle(pressing({kBtnL1}), 5);
         settle(at_rest(), 5);
         CTM_CHECK(alt_down(kPadA));
+    }
+
+    section("rebinder: after the chord, Create pressed again while R1 is still held sends nothing; once it is all up, Create's Tab goes out again");
+    {
+        reset();
+        desktop_shoulders();
+        settle(pressing({kBtnL1, kBtnR1, kBtnSelect, kBtnStart}), 10);
+        settle(pressing({kBtnR1}), 5);                     // all but R1 up
+        settle(pressing({kBtnR1, kBtnSelect}), 5);         // Create down again
+        settle(pressing({kBtnR1}), 5);                     // and up
+        settle(at_rest(), 40);
+        CTM_CHECK_EQ(taps(), 0);
+        CTM_CHECK(!said("window select: Alt down"));
+        send(kPadA, pressing({kBtnSelect}));
+        send(kPadA, at_rest());
+        CTM_CHECK_EQ(taps(), 1);
     }
 
     reset();

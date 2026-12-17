@@ -13,7 +13,9 @@
 //   - WindowSelectBack: the same with Shift+Tab, back through the picker.
 //   - ⭐ Each step as its button comes up, not as it goes down (rhoquinn8217,
 //     2026-12-16), and none while the TV's overlay chord, which holds L1 and
-//     R1, is made: rebind.inl decides when, step() below is the step.
+//     R1, is made: rebind.inl decides when, step() below is the step. In a
+//     config with Window Select, a key bound to Create waits for Create to
+//     come up as well, and the chord sends none (rebind.inl).
 //   - While Alt is held, another bound button acts by what it is bound to:
 //       Enter        picks the window: Alt goes up, and no Enter is sent;
 //       Escape       cancels: Esc with Alt held, then Alt up;
