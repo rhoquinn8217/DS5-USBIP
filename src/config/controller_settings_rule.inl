@@ -16,7 +16,7 @@
 // ➡️ So: a file per controller in controllers/, named by its serial as
 // config_store::normalise_serial writes it, loaded into the same settings map
 // the configs are, as a section of its own, "ctl:<serial>"; a controller that
-// keeps nothing gets "ctl~<ordinal>", in memory alone. The fourteen keys below
+// keeps nothing gets "ctl~<ordinal>", in memory alone. The keys below
 // are read from that section and no other; a config that still carries one is
 // not read for it. ⓘ The polling limit stays in polling_limits.inl, which has
 // kept it by serial since 2026-10-16; the settings window shows it with these.
@@ -33,12 +33,14 @@ namespace controller_settings {
 // names them (rest_config.inl).
 // ⓘ And its device tag since 2026-11-10 (device_tag_rule.inl): the choice,
 // and the tag typed for Custom. ⭐ And its auto link the same day
-// (auto_link_store.inl): the config it reads at every bridge.
+// (auto_link_store.inl): the config it reads at every bridge. ⭐ And
+// tv_cursor since 2026-12-17 (input/mouse_route.inl): whether its mouse uses
+// the TV's cursor.
 inline const char *const kKeys[] = {
     "audio_output", "speaker_volume", "headset_volume", "audio_gain", "audio_latency_ms",
     "force_echo_cancel", "master_rumble_gain", "rumble_gain_heavy", "rumble_gain_soft",
     "rumble_floor", "audio_haptics", "audio_haptics_strength", "audio_haptics_bass_hz",
-    "audio_haptics_mode", "device_tag_mode", "device_tag", "auto_link",
+    "audio_haptics_mode", "device_tag_mode", "device_tag", "auto_link", "tv_cursor",
 };
 
 inline bool is_key(const std::string &key)

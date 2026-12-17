@@ -46,6 +46,7 @@ int run_host_audio_settings_tests();
 int run_trigger_effect_tests();
 int run_trigger_click_tests();
 int run_mouse_held_tests();
+int run_mouse_route_tests();
 int run_button_layout_tests();
 int run_schema_json_tests();
 int run_mic_report_tests();
@@ -156,6 +157,7 @@ int main(int argc, char **argv)
     run_trigger_effect_tests();
     run_trigger_click_tests();
     run_mouse_held_tests();
+    run_mouse_route_tests();
     run_button_layout_tests();
     run_stick_mouse_tests();
     run_osk_tests();

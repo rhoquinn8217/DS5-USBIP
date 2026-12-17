@@ -998,7 +998,7 @@ inline void apply(const void *deviceKey,
                 if (gma == kMouseWheelUp || gma == kMouseWheelDown) {
                     const bool was = held_edges::exchange(held_edges::kGateWheel, deviceKey, i, now);
                     if (now && !was) {
-                        ctm_mouse_device::add_wheel(gma == kMouseWheelUp ? 1 : -1);
+                        ctm_mouse_device::add_wheel_for(deviceKey, gma == kMouseWheelUp ? 1 : -1);
                     }
                 } else if (now) {
                     gateMouseButtons = static_cast<uint8_t>(
@@ -1357,7 +1357,7 @@ inline void apply(const void *deviceKey,
             if (ma == kMouseWheelUp || ma == kMouseWheelDown) {
                 const bool wasHeld = held_edges::exchange(held_edges::kWheel, deviceKey, i, active);
                 if (active && !wasHeld) {
-                    ctm_mouse_device::add_wheel(ma == kMouseWheelUp ? 1 : -1);
+                    ctm_mouse_device::add_wheel_for(deviceKey, ma == kMouseWheelUp ? 1 : -1);
                 }
             } else if (active) {
                 mouseButtons = static_cast<uint8_t>(
@@ -1522,6 +1522,17 @@ void rebind_forget_pad(const void *deviceKey)
     quick_switch_forget_pad(deviceKey);
     // ⭐ And its Window Select's Alt.
     ctm_rebind::window_select_forget(deviceKey);
+}
+
+// ⓘ Whether Window Select holds Alt for this pad. A click it makes meanwhile
+// goes straight to Windows even when its mouse goes to the TV
+// (mouse_route.inl): Alt goes up 40 ms after the click, and the TV's way round
+// is a network trip longer.
+bool window_select_alt_held(const void *deviceKey)
+{
+    std::lock_guard<std::mutex> lock(ctm_rebind::g_windowSelectMutex);
+    const auto found = ctm_rebind::g_windowSelect.find(deviceKey);
+    return found != ctm_rebind::g_windowSelect.end() && found->second.state.alt;
 }
 
 bool ctm_rebind_config_mode()

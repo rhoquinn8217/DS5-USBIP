@@ -177,6 +177,7 @@ inline void set_buttons_for(const void *deviceKey, uint8_t mask)
     else g_buttonsFor.erase(deviceKey);
 }
 inline void add_wheel(int clicks) { g_wheel += clicks; }
+inline void add_wheel_for(const void *, int clicks) { add_wheel(clicks); }
 }  // namespace ctm_mouse_device
 
 int g_mouseStarts = 0;

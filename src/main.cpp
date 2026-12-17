@@ -313,6 +313,12 @@ void ctm_keyboard_forget_device(const void *deviceKey);
 // ⓘ And its held MOUSE buttons, kept per device for the same reason. Defined in
 // mouse_device.inl. No ctm_ prefix: new, and ours.
 void mouse_forget_device(const void *deviceKey);
+// ⓘ Every mouse button this controller holds, on every level, and whether
+// Window Select holds Alt for it: device.inl hands both to mouse_route.inl at
+// the end of each report, for where its mouse goes. Defined in
+// mouse_device.inl and rebind.inl. No ctm_ prefix: new, and ours.
+uint8_t mouse_held_for(const void *deviceKey);
+bool window_select_alt_held(const void *deviceKey);
 // ⓘ And this controller's chord and on-screen keyboard state, kept per pad for
 // the same reason. No ctm_ prefix: new, and ours.
 void rebind_forget_pad(const void *deviceKey);

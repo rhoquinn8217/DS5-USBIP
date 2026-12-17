@@ -226,6 +226,12 @@ inline void cursor_place(long x, long y)
     g_cursorY = y;
     ++g_placeCount;
 }
+// ⓘ The per-pad calls (mouse_route.inl routes them in the listener). Here
+// every pad's mouse is Windows', so each is the call above.
+inline void push_for(const void *, const MouseDelta &d) { shared_mailbox().push(d); }
+inline bool cursor_read_for(const void *, long *x, long *y) { return cursor_read(x, y); }
+inline void cursor_place_for(const void *, long x, long y) { cursor_place(x, y); }
+inline void clear_for(const void *) { shared_mailbox().clear(); }
 }  // unnamed -- internal linkage, see the note above
 } // namespace ctm_gyro_mouse
 
@@ -238,6 +244,8 @@ inline void add_click(uint8_t mask)
     ++g_clickCount;
     g_clickTimes.push_back(g_stepNow);
 }
+inline void add_wheel_for(const void *, int ticks) { add_wheel(ticks); }
+inline void add_click_for(const void *, uint8_t mask) { add_click(mask); }
 inline void set_drag_for(const void *deviceKey, uint8_t mask)
 {
     if (mask == 0 && g_dragFor.count(deviceKey) != 0) g_dropX = g_cursorX;

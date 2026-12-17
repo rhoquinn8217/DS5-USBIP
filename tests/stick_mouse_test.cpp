@@ -99,6 +99,7 @@ static void ctm_gyro_mouse_ensure_mouse_started() {}
 namespace ctm_mouse_device {
 namespace {   // internal linkage, same reason as the note above
 inline void add_wheel(int ticks) { g_wheelSum += ticks; }
+inline void add_wheel_for(const void *, int ticks) { add_wheel(ticks); }
 }
 } // namespace ctm_mouse_device
 
@@ -148,6 +149,9 @@ inline MailboxStub &shared_mailbox()
     static MailboxStub m;
     return m;
 }
+// ⓘ The per-pad call (mouse_route.inl routes it in the listener). Here every
+// pad's mouse is Windows', so it is the mailbox above.
+inline void push_for(const void *, const MouseDelta &d) { shared_mailbox().push(d); }
 
 }  // unnamed -- internal linkage, see the note above
 } // namespace ctm_gyro_mouse
