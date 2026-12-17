@@ -243,7 +243,8 @@ inline Target parse(const std::string &code)
     }
 
     // ⭐ Window Select (window_select.inl): the rebinder steps Windows' picker
-    // with it, Alt held; a touchpad gesture does nothing with it.
+    // with it as the button comes up, Alt held; a touchpad gesture does nothing
+    // with it.
     const int step = window_select::step_of(code);
     if (step != 0) {
         t.kind = kWindowSelect;
