@@ -159,10 +159,34 @@ inline void pump_loop()
     // ⭐ What the HOST actually received, which is NOT the same as what we last
     // computed. See where it is committed, below.
     uint8_t lastSent = 0;
+    // Windows clicks that waited for Windows' cursor, as last logged.
+    unsigned long long waitsLogged = 0;
 
     while (g_running.load() && !g_stop.load()) {
         int8_t dx = 0, dy = 0;
         const bool moved = ctm_gyro_mouse::shared_mailbox().drain(&dx, &dy);
+        const long long nowMs =
+            std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now().time_since_epoch()).count();
+
+        // ⭐ A WINDOWS CLICK ON THE TV'S ROUTE WAITS FOR WINDOWS' CURSOR
+        // (mouse_route.inl): Window Select's, which Windows' cursor reaches a
+        // network trip after the TV's. Read here, where the clicks go out,
+        // and only while one waits. Its clicks go as a tap's do.
+        if (mouse_route::shared().waiting()) {
+            long cx = 0;
+            long cy = 0;
+            const bool have = ctm_gyro_mouse::cursor_read(&cx, &cy);
+            const uint8_t due = mouse_route::shared().settle(nowMs, have, cx, cy);
+            if (due != 0) g_clickPending.fetch_or(due, std::memory_order_relaxed);
+            const unsigned long long ended = mouse_route::shared().waits_ended();
+            if (ended != waitsLogged) {
+                waitsLogged = ended;
+                device_log::input(device_log::msg()
+                    << "mouse: a Windows click on the TV's route waited "
+                    << mouse_route::shared().last_wait_ms() << " ms for Windows' cursor");
+            }
+        }
 
         // ⭐ A button or a wheel click is worth a report on its own -- waiting
         // for movement would mean a click did nothing while the pad was still.
@@ -181,9 +205,6 @@ inline void pump_loop()
         // is in flight, hold it ~30ms, then release. Sequential taps become
         // sequential clicks, which is what makes a double-tap a double-click
         // with no special case.
-        const long long nowMs =
-            std::chrono::duration_cast<std::chrono::milliseconds>(
-                std::chrono::steady_clock::now().time_since_epoch()).count();
         if (clickDown == 0) {
             clickDown = g_clickPending.exchange(0, std::memory_order_relaxed);
             if (clickDown != 0) clickDownAtMs = nowMs;

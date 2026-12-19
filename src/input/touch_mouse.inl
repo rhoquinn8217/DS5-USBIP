@@ -248,6 +248,9 @@ struct TouchState {
     // ⓘ Whose state this is, for where its cursor reads, put-backs and
     // clicks go (mouse_route.inl). Set by step() every report.
     const void *pad = nullptr;
+    // ...and which side its places below were read on: the TV's route, or
+    // Windows' cursor (forget_places()).
+    bool routeTv = false;
     // Cursor tracking (one finger).
     bool cursorTracking = false;
     int cursorId = -1;
@@ -269,6 +272,7 @@ struct TouchState {
     int pressY0 = 0;
     long placeX = 0;              // where the cursor was last put back to
     long placeY = 0;
+    bool placeValid = false;      // ...unless forgotten (forget_places())
     long long checkUntil = 0;     // and when to stop checking it stayed there
     // The real cursor's recent path while a finger is down, and the finger's,
     // one sample every few ms, for "a moment before the press".
@@ -753,17 +757,35 @@ inline void put_back(TouchState &st, long x, long y, long long nowMs, const char
     ctm_gyro_mouse::cursor_place_for(st.pad, x, y);
     st.placeX = x;
     st.placeY = y;
+    st.placeValid = true;
     st.checkUntil = nowMs + kPutBackCheckMs;
     st.mPutBack = why;
 }
 
 inline void put_back_again(TouchState &st)
 {
+    if (!st.placeValid) return;   // forgotten: read on the other side
     long x = 0;
     long y = 0;
     if (ctm_gyro_mouse::cursor_read_for(st.pad, &x, &y) && (x != st.placeX || y != st.placeY)) {
         ctm_gyro_mouse::cursor_place_for(st.pad, st.placeX, st.placeY);
     }
+}
+
+// ⭐ EVERY CURSOR PLACE THE TOUCH HOLDS, FORGOTTEN, for when its mouse changes
+// side mid-touch (the code review of 2026-12-17): Windows' cursor, or the sum
+// of the moves sent the TV's way (mouse_route.inl). The two never agree, so a
+// place read on one is no place on the other, and a put-back to it threw the
+// cursor across the screen. ⓘ A tap's click still goes, where the cursor is.
+inline void forget_places(TouchState &st)
+{
+    st.homeValid = false;
+    st.sampleCount = 0;
+    st.sampleNext = 0;
+    st.strokeValid = false;
+    st.lastTapValid = false;
+    st.placeValid = false;
+    st.checkUntil = 0;
 }
 
 // One sample every few ms of the real cursor and the finger, while a finger
@@ -1078,6 +1100,13 @@ inline void step(const void *deviceKey, const std::string &section,
     std::lock_guard<std::mutex> lock(g_touchMutex);
     TouchState &st = g_touch[deviceKey];
     st.pad = deviceKey;
+    // ⭐ Its places are read where its mouse goes, decided for this report
+    // before the hooks run (usbip/device.inl): a change of side forgets them.
+    const bool routeTv = ctm_gyro_mouse::to_tv_for(deviceKey);
+    if (routeTv != st.routeTv) {
+        st.routeTv = routeTv;
+        forget_places(st);
+    }
 
     // ⭐ Everything off: keep no state, so turning a feature on later starts
     // clean rather than against a stale anchor.
@@ -1350,6 +1379,7 @@ inline void step(const void *deviceKey, const std::string &section,
                         } else {
                             st.placeX = tx;
                             st.placeY = ty;
+                            st.placeValid = haveNow || why != nullptr;
                         }
                         st.clickMask = static_cast<uint8_t>(st.clickMask | mask);
                         st.clickAtMs = nowMs + kTapDragMs;
@@ -1367,6 +1397,7 @@ inline void step(const void *deviceKey, const std::string &section,
                         } else {
                             st.placeX = tx;
                             st.placeY = ty;
+                            st.placeValid = haveNow || why != nullptr;
                         }
                         st.clickMask = static_cast<uint8_t>(st.clickMask | mask);
                         st.clickAtMs = nowMs + kClickSettleMs;

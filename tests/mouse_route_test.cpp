@@ -122,9 +122,12 @@ int run_mouse_route_tests()
         r.set_route(&edge, true, 0);
         Pointer m;
         CTM_CHECK(!report_end(r, &edge, 0x00, 0, &m, /*alt*/ true));
-        CTM_CHECK(!r.click(&edge, 0x01));                 // a tap's click: Windows' too
+        CTM_CHECK(r.click(&edge, 0x01));                  // a tap's click: Windows' too, through settle()
         CTM_CHECK(!report_end(r, &edge, 0x01, 4, &m, true));   // the TV hears nothing
         CTM_CHECK_EQ((int)r.windows_bits(&edge, 0x01), 0x01);  // the virtual mouse presses it
+        // ⓘ Nothing was moving, so neither waits: the tap's click is due at once.
+        CTM_CHECK(!r.windows_waiting(&edge));
+        CTM_CHECK_EQ((int)r.settle(4, true, 0, 0), 0x01);
         // Alt goes up while the button is still held: it stays Windows'.
         CTM_CHECK(!report_end(r, &edge, 0x01, 50, &m, false));
         CTM_CHECK_EQ((int)r.windows_bits(&edge, 0x01), 0x01);
@@ -134,6 +137,131 @@ int run_mouse_route_tests()
         CTM_CHECK(report_end(r, &edge, 0x01, 200, &m, false));
         CTM_CHECK_EQ((int)m.buttons, 0x01);
         CTM_CHECK_EQ((int)r.windows_bits(&edge, 0x01), 0x00);
+    }
+
+    section("mouse route: Window Select's click just after a move waits for Windows' cursor");
+    {
+        // ⭐ The code review of 2026-12-17: Windows' cursor follows the TV's a
+        // network trip behind, so a click at once landed where it had been.
+        Router r;
+        r.set_route(&edge, true, 0);
+        Pointer m;
+        r.move(&edge, 10, 0);
+        CTM_CHECK(report_end(r, &edge, 0, 0, &m));                 // movement went at 0 ms
+        r.move(&edge, 5, 0);                                        // and this would wait its 4 ms
+        CTM_CHECK(report_end(r, &edge, 0x01, 1, &m, /*alt*/ true)); // ⭐ the press sends it at once
+        CTM_CHECK_EQ((int)m.dx, 5);
+        CTM_CHECK_EQ((int)m.buttons, 0x00);                         // the press is not the TV's
+        CTM_CHECK(r.windows_waiting(&edge));
+        CTM_CHECK(r.waiting());
+        CTM_CHECK_EQ((int)r.windows_bits(&edge, 0x01), 0x00);       // held back from Windows
+        r.move(&edge, 7, 0);
+        CTM_CHECK(!report_end(r, &edge, 0x01, 10, &m, true));       // ⭐ the TV is sent nothing new
+        // Windows' cursor moves at 20 ms, as the TV's last move reaches it.
+        CTM_CHECK_EQ((int)r.settle(5, true, 100, 100), 0);
+        CTM_CHECK_EQ((int)r.settle(20, true, 115, 100), 0);
+        CTM_CHECK_EQ((int)r.settle(69, true, 115, 100), 0);         // still 49 ms: not yet
+        CTM_CHECK(r.windows_waiting(&edge));
+        CTM_CHECK_EQ((int)r.settle(70, true, 115, 100), 0);         // still 50 ms: it goes
+        CTM_CHECK(!r.windows_waiting(&edge));
+        CTM_CHECK(!r.waiting());
+        CTM_CHECK_EQ((int)r.windows_bits(&edge, 0x01), 0x01);       // pressed now, still held
+        CTM_CHECK_EQ((long)r.last_wait_ms(), 69L);
+        CTM_CHECK_EQ((int)r.waits_begun(), 1);
+        CTM_CHECK_EQ((int)r.waits_ended(), 1);
+        CTM_CHECK(report_end(r, &edge, 0x01, 72, &m, true));        // the move made after it goes now
+        CTM_CHECK_EQ((int)m.dx, 7);
+        CTM_CHECK_EQ((int)m.buttons, 0x00);
+    }
+
+    section("mouse route: a click let go while it waits is still a click");
+    {
+        Router r;
+        r.set_route(&edge, true, 0);
+        Pointer m;
+        r.move(&edge, 3, 0);
+        CTM_CHECK(report_end(r, &edge, 0x01, 0, &m, true));
+        CTM_CHECK_EQ((int)m.dx, 3);
+        CTM_CHECK(!report_end(r, &edge, 0x00, 8, &m, true));        // let go at 8 ms
+        CTM_CHECK_EQ((int)r.windows_bits(&edge, 0x00), 0x00);
+        CTM_CHECK_EQ((int)r.settle(10, true, 50, 50), 0);
+        CTM_CHECK_EQ((int)r.settle(60, true, 50, 50), 0x01);        // ⭐ due, for the pump to send as a tap's
+        CTM_CHECK(!r.waiting());
+    }
+
+    section("mouse route: a click long after the last move goes at once");
+    {
+        Router r;
+        r.set_route(&edge, true, 0);
+        Pointer m;
+        r.move(&edge, 3, 0);
+        CTM_CHECK(report_end(r, &edge, 0, 0, &m));
+        CTM_CHECK(!report_end(r, &edge, 0x01, 300, &m, true));      // nothing sent for 300 ms
+        CTM_CHECK(!r.windows_waiting(&edge));
+        CTM_CHECK_EQ((int)r.windows_bits(&edge, 0x01), 0x01);
+        CTM_CHECK_EQ((int)r.waits_begun(), 0);
+    }
+
+    section("mouse route: a tap's click with Alt held waits for its put-back to reach Windows");
+    {
+        Router r;
+        r.set_route(&edge, true, 0);
+        Pointer m;
+        CTM_CHECK(!report_end(r, &edge, 0, 0, &m, true));
+        CTM_CHECK(r.cursor_place(&edge, 40, 0));                    // the touchpad's put-back
+        CTM_CHECK(r.click(&edge, 0x01));                            // then its click
+        CTM_CHECK(report_end(r, &edge, 0, 1, &m, true));            // the put-back goes at once
+        CTM_CHECK_EQ((int)m.dx, 40);
+        CTM_CHECK_EQ((int)m.buttons, 0x00);                         // the click is not the TV's
+        CTM_CHECK_EQ((int)r.settle(2, true, 0, 0), 0);
+        CTM_CHECK_EQ((int)r.settle(51, true, 0, 0), 0);
+        CTM_CHECK_EQ((int)r.settle(52, true, 0, 0), 0x01);
+    }
+
+    section("mouse route: a wait ends after 300 ms even while Windows' cursor keeps moving");
+    {
+        Router r;
+        r.set_route(&edge, true, 0);
+        Pointer m;
+        r.move(&edge, 3, 0);
+        CTM_CHECK(report_end(r, &edge, 0x01, 0, &m, true));
+        bool early = false;
+        for (long t = 4; t < 300; t += 4) {
+            if (r.settle(t, true, t, 0) != 0 || !r.windows_waiting(&edge)) early = true;   // another mouse moving it
+        }
+        CTM_CHECK(!early);
+        r.settle(300, true, 300, 0);
+        CTM_CHECK(!r.windows_waiting(&edge));
+        CTM_CHECK_EQ((int)r.windows_bits(&edge, 0x01), 0x01);
+    }
+
+    section("mouse route: a wait nothing ends holds the TV back no longer than 350 ms");
+    {
+        // ⓘ The pump ends a wait; with no virtual mouse running there is none.
+        Router r;
+        r.set_route(&edge, true, 0);
+        Pointer m;
+        r.move(&edge, 3, 0);
+        CTM_CHECK(report_end(r, &edge, 0x01, 0, &m, true));
+        r.move(&edge, 9, 0);
+        CTM_CHECK(!report_end(r, &edge, 0x01, 100, &m, true));      // held back
+        CTM_CHECK(report_end(r, &edge, 0x01, 350, &m, true));       // ended: the movement goes
+        CTM_CHECK_EQ((int)m.dx, 9);
+        CTM_CHECK(!r.windows_waiting(&edge));
+        CTM_CHECK_EQ((int)r.windows_bits(&edge, 0x01), 0x01);
+    }
+
+    section("mouse route: a waiting click goes at once when the route leaves the TV");
+    {
+        Router r;
+        r.set_route(&edge, true, 0);
+        Pointer m;
+        r.move(&edge, 3, 0);
+        CTM_CHECK(report_end(r, &edge, 0x01, 0, &m, true));
+        CTM_CHECK(!report_end(r, &edge, 0x00, 5, &m, true));        // let go while it waits
+        r.set_route(&edge, false, 0x00);
+        CTM_CHECK(!r.windows_waiting(&edge));
+        CTM_CHECK_EQ((int)r.settle(6, true, 0, 0), 0x01);           // ⭐ Windows' cursor is its own now
     }
 
     section("mouse route: a button the TV holds, as the TV cursor goes off, is let go there and pressed nowhere");

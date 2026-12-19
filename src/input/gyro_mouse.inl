@@ -1135,6 +1135,13 @@ inline void push_for(const void *pad, const MouseDelta &delta)
     shared_mailbox().push(delta);
 }
 
+// Whether this pad's mouse goes to the TV now: the touchpad forgets the
+// places it read when that changes (touch_mouse.inl).
+inline bool to_tv_for(const void *pad)
+{
+    return mouse_route::shared().to_tv(pad);
+}
+
 // The touchpad's read and put-back of the cursor (touch_mouse.inl).
 inline bool cursor_read_for(const void *pad, long *x, long *y)
 {

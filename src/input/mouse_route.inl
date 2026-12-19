@@ -26,7 +26,13 @@
 // - ⭐ A press while Window Select holds Alt is Windows': its click has to
 //   land before Alt goes up (window_select.inl), and the TV's way round is a
 //   network trip longer. Movement keeps the route: Windows' cursor follows
-//   the TV's, so the click lands where the TV cursor is.
+//   the TV's, a network trip behind.
+// - ⭐ SO A WINDOWS CLICK ON THE TV'S ROUTE WAITS FOR WINDOWS' CURSOR (the
+//   code review of 2026-12-17: one made just after a move landed where the
+//   cursor had been). The TV is sent the movement before it at once and
+//   nothing after it until it has gone, and it goes once Windows' cursor has
+//   been still kSettleMs (settle(), from the virtual mouse's pump). Window
+//   Select keeps Alt down until then (rebind.inl).
 //
 // ⭐ THE TOUCHPAD'S PUT-BACK (touch_mouse.inl) reads and places Windows'
 // cursor. On the TV's route it reads a running sum of what was sent the TV's
@@ -65,6 +71,16 @@ constexpr long long kClickHoldMs = 30;
 // The recentre's first move: as far up and left as there is. The TV stops its
 // cursor at the screen's corner, and half the screen from there is the middle.
 constexpr int16_t kPinCorner = -32767;
+// ⭐ A Windows click on the TV's route goes once Windows' cursor has been still
+// this long: the TV moves it a network trip after its own, in steps a frame or
+// so apart, and is sent nothing new meanwhile. ⓘ And no later than
+// kSettleMaxMs after the press, whatever the cursor does: another mouse may be
+// moving it.
+constexpr long long kSettleMs = 50;
+constexpr long long kSettleMaxMs = 300;
+// Movement sent the TV's way this recently may still be on its way to
+// Windows' cursor. A click with none sent for this long goes at once.
+constexpr long long kInFlightMs = 300;
 
 inline int16_t clamp16(long v)
 {
@@ -113,6 +129,12 @@ public:
             // neither side until they come up.
             p.deadBits = static_cast<uint8_t>(p.deadBits | p.tvBits);
             p.tvBits = 0;
+            // ⓘ A Windows click waiting for Windows' cursor goes now: the
+            // cursor is Windows' own from here.
+            clicksDue_ = static_cast<uint8_t>(clicksDue_ | p.waitClicks);
+            p.waitClicks = 0;
+            p.waitBits = 0;
+            p.waitFrom = -1;
         }
         return true;
     }
@@ -148,13 +170,18 @@ public:
     }
 
     // A tap's click, pressed and let go by take(). ⓘ Windows' while Window
-    // Select holds Alt, as a held button is.
+    // Select holds Alt, as a held button is, once Windows' cursor has caught
+    // up (settle()).
     bool click(const void *pad, uint8_t mask)
     {
         std::lock_guard<std::mutex> lock(mutex_);
         Pad *p = tv_pad(pad);
-        if (p == nullptr || p->altHeld) return false;
-        p->clickQueue = static_cast<uint8_t>(p->clickQueue | mask);
+        if (p == nullptr) return false;
+        if (p->altHeld) {
+            p->waitClicks = static_cast<uint8_t>(p->waitClicks | mask);
+        } else {
+            p->clickQueue = static_cast<uint8_t>(p->clickQueue | mask);
+        }
         return true;
     }
 
@@ -200,15 +227,67 @@ public:
 
     // ⭐ For the virtual mouse's pump: which of this pad's held buttons it
     // presses. ⓘ On the TV's route a new press waits for take() to say whose
-    // it is, a few microseconds; on Windows' it goes at once, as before.
+    // it is, a few microseconds, and a Windows one then for Windows' cursor
+    // (settle()); on Windows' route it goes at once, as before.
     uint8_t windows_bits(const void *pad, uint8_t held) const
     {
         std::lock_guard<std::mutex> lock(mutex_);
         const auto it = pads_.find(pad);
         if (it == pads_.end()) return held;
         const Pad &p = it->second;
-        if (p.toTv) return static_cast<uint8_t>(held & p.winBits);
+        if (p.toTv) return static_cast<uint8_t>(held & p.winBits & ~p.waitBits);
         return static_cast<uint8_t>(held & ~p.deadBits);
+    }
+
+    // ⭐ For the pump, each pass while waiting() says so: Windows' cursor now
+    // (have false: it could not be read), and back the Windows clicks due,
+    // which the pump sends as it sends a tap's. A wait ends once Windows'
+    // cursor has been still kSettleMs since it began, or kSettleMaxMs after it
+    // began; a press still held is pressed from then (windows_bits()).
+    uint8_t settle(long long nowMs, bool have, long x, long y)
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (have && (!cursorKnown_ || x != cursorX_ || y != cursorY_)) {
+            cursorKnown_ = true;
+            cursorX_ = x;
+            cursorY_ = y;
+            cursorMovedAt_ = nowMs;
+        }
+        for (auto &entry : pads_) {
+            Pad &p = entry.second;
+            if (p.waitFrom < 0) continue;
+            const long long stillFrom = cursorMovedAt_ > p.waitFrom ? cursorMovedAt_ : p.waitFrom;
+            if (nowMs - stillFrom < kSettleMs && nowMs - p.waitFrom < kSettleMaxMs) continue;
+            clicksDue_ = static_cast<uint8_t>(clicksDue_ | p.waitClicks);
+            lastWaitMs_ = nowMs - p.waitFrom;
+            ++waitsEnded_;
+            p.waitClicks = 0;
+            p.waitBits = 0;
+            p.waitFrom = -1;
+        }
+        const uint8_t due = clicksDue_;
+        clicksDue_ = 0;
+        return due;
+    }
+
+    // Whether settle() has anything to do: a click waiting, or one due.
+    bool waiting() const
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (clicksDue_ != 0) return true;
+        for (const auto &entry : pads_) {
+            if (entry.second.waitFrom >= 0) return true;
+        }
+        return false;
+    }
+
+    // Whether this pad's Windows click is waiting for Windows' cursor. ⓘ For
+    // Window Select, whose Alt goes up only after the click (rebind.inl).
+    bool windows_waiting(const void *pad) const
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        const auto it = pads_.find(pad);
+        return it != pads_.end() && it->second.waitFrom >= 0;
     }
 
     // ⭐ Once per report, after every mouse hook: whose each new press is, and
@@ -223,6 +302,10 @@ public:
         Pad &p = it->second;
         p.altHeld = altHeld;
 
+        // ⓘ A Windows press let go while it waits for Windows' cursor is
+        // still a click: it goes as one when the wait ends.
+        p.waitClicks = static_cast<uint8_t>(p.waitClicks | (p.waitBits & ~held));
+        p.waitBits = static_cast<uint8_t>(p.waitBits & held);
         // A button up is nobody's any more; a button down is the side's that
         // saw it go down.
         p.winBits = static_cast<uint8_t>(p.winBits & held);
@@ -233,6 +316,9 @@ public:
             p.tvBits = static_cast<uint8_t>(p.tvBits | fresh);
         } else {
             p.winBits = static_cast<uint8_t>(p.winBits | fresh);
+            // ⭐ Window Select's, on the TV's route: it waits for Windows'
+            // cursor (below).
+            if (p.toTv) p.waitBits = static_cast<uint8_t>(p.waitBits | fresh);
         }
 
         if (!p.toTv) {
@@ -250,6 +336,37 @@ public:
             return false;
         }
 
+        // ⭐ A WINDOWS CLICK WAITS FOR WINDOWS' CURSOR (see the top): the
+        // movement before it goes now, and none after it until it has gone,
+        // so Windows' cursor comes to rest where the click was made. ⓘ With
+        // nothing sent for kInFlightMs, the cursor is there already, and the
+        // click goes at once, as it always did.
+        // ⛔ A wait the pump has not ended (no virtual mouse running to end
+        // it) ends here, so the TV is never held back for long.
+        if (p.waitFrom >= 0 && nowMs - p.waitFrom >= kSettleMaxMs + kSettleMs) {
+            clicksDue_ = static_cast<uint8_t>(clicksDue_ | p.waitClicks);
+            lastWaitMs_ = nowMs - p.waitFrom;
+            ++waitsEnded_;
+            p.waitClicks = 0;
+            p.waitBits = 0;
+            p.waitFrom = -1;
+        }
+        bool flush = false;
+        if ((p.waitBits | p.waitClicks) != 0 && p.waitFrom < 0) {
+            const bool inFlight = p.accX != 0 || p.accY != 0 || p.pin ||
+                                  (p.movedAt >= 0 && nowMs - p.movedAt < kInFlightMs);
+            if (inFlight) {
+                p.waitFrom = nowMs;
+                flush = true;
+                ++waitsBegun_;
+            } else {
+                clicksDue_ = static_cast<uint8_t>(clicksDue_ | p.waitClicks);
+                p.waitClicks = 0;
+                p.waitBits = 0;
+            }
+        }
+        const bool holdMoves = p.waitFrom >= 0 && !flush;
+
         // A tap's click: one at a time, held, then let go before the next.
         if (p.click != 0) {
             if (nowMs - p.clickAt >= kClickHoldMs) p.click = 0;
@@ -262,7 +379,7 @@ public:
 
         Pointer m;
         m.buttons = buttons;
-        if (p.pin) {
+        if (p.pin && !holdMoves) {
             p.pin = false;
             m.dx = kPinCorner;
             m.dy = kPinCorner;
@@ -275,8 +392,9 @@ public:
         const bool buttonsDue = buttons != p.sent;
         const bool wheelDue = p.wheel != 0;
         const bool moving = p.accX != 0 || p.accY != 0;
-        const bool moveDue = moving && (buttonsDue || wheelDue || p.movedAt < 0 ||
-                                        nowMs - p.movedAt >= kMoveEveryMs);
+        const bool moveDue = moving && !holdMoves &&
+                             (flush || buttonsDue || wheelDue || p.movedAt < 0 ||
+                              nowMs - p.movedAt >= kMoveEveryMs);
         if (!buttonsDue && !wheelDue && !moveDue) return false;
         if (moveDue) {
             m.dx = clamp16(p.accX);
@@ -312,6 +430,23 @@ public:
         std::lock_guard<std::mutex> lock(mutex_);
         return messages_;
     }
+    // Windows clicks that waited for Windows' cursor: begun, ended, and how
+    // long the last one waited.
+    unsigned long long waits_begun() const
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return waitsBegun_;
+    }
+    unsigned long long waits_ended() const
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return waitsEnded_;
+    }
+    long long last_wait_ms() const
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return lastWaitMs_;
+    }
 
 private:
     struct Pad {
@@ -331,6 +466,9 @@ private:
         long long clickAt = 0;
         long long movedAt = -1;    // when movement last went; -1 never
         bool pin = false;          // the recentre's corner move goes next
+        uint8_t waitBits = 0;      // Windows' presses (in winBits) held back for Windows' cursor
+        uint8_t waitClicks = 0;    // ...and clicks: a tap's, or a press let go meanwhile
+        long long waitFrom = -1;   // when that wait began; -1 none
     };
 
     Pad *tv_pad(const void *pad)
@@ -343,6 +481,14 @@ private:
     mutable std::mutex mutex_;
     std::map<const void *, Pad> pads_;
     unsigned long long messages_ = 0;
+    uint8_t clicksDue_ = 0;        // Windows clicks for the pump, from any pad
+    bool cursorKnown_ = false;     // Windows' cursor, as settle() last read it
+    long cursorX_ = 0;
+    long cursorY_ = 0;
+    long long cursorMovedAt_ = -1;
+    unsigned long long waitsBegun_ = 0;
+    unsigned long long waitsEnded_ = 0;
+    long long lastWaitMs_ = 0;
 };
 
 // The one the listener uses. ⓘ A function-local static, as shared_mailbox()

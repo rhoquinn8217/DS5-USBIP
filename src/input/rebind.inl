@@ -20,6 +20,9 @@
 // ⓘ Buttons a touchpad gesture is pressing; apply() below presses them.
 #include "pad_press.inl"
 #include "held_edges.inl"
+// ⓘ Where each pad's mouse goes, for Window Select's Alt (below). Plain
+// bookkeeping, so the tests that include this file have it too.
+#include "mouse_route.inl"
 
 namespace ctm_rebind {
 
@@ -1408,6 +1411,13 @@ inline void apply(const void *deviceKey,
         if ((triggerPressed & (1u << i)) != 0) set_button(*layout, data, len, i);
     }
 
+    // ⭐ A CLICK ALT WAITS FOR, held back on the TV's route until Windows'
+    // cursor has caught up with the TV's (mouse_route.inl): Alt goes up
+    // kAfterClickMs after the click has gone, not after the press.
+    if (ws.state.letGoAt != 0 && mouse_route::shared().windows_waiting(deviceKey) &&
+        ws.state.letGoAt < wsNow + window_select::kAfterClickMs) {
+        ws.state.letGoAt = wsNow + window_select::kAfterClickMs;
+    }
     // ⭐ WINDOW SELECT'S ALT, AND ITS TAB OR ESC (window_select.inl), with what
     // the bindings hold, and its state put back for the next report.
     const window_select::Keys wsKeys = window_select::keys(ws.state, wsNow);
@@ -1525,9 +1535,9 @@ void rebind_forget_pad(const void *deviceKey)
 }
 
 // ⓘ Whether Window Select holds Alt for this pad. A click it makes meanwhile
-// goes straight to Windows even when its mouse goes to the TV
-// (mouse_route.inl): Alt goes up 40 ms after the click, and the TV's way round
-// is a network trip longer.
+// goes to Windows even when its mouse goes to the TV (mouse_route.inl): Alt
+// goes up 40 ms after the click, and the TV's way round is a network trip
+// longer. ⓘ It waits there for Windows' cursor to catch up, and Alt with it.
 bool window_select_alt_held(const void *deviceKey)
 {
     std::lock_guard<std::mutex> lock(ctm_rebind::g_windowSelectMutex);
