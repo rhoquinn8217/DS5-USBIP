@@ -231,6 +231,7 @@ carry it; upstream's own history is unchanged.
 | 2026-12-16 | Window Select steps as its button comes up, not as it goes down, as aurora-tv's own L1 and R1 do, and steps nothing while the TV's overlay chord is made (L1, R1, Create and Options held together): in Desktop Mode the TV reads a bridged pad too, and holding L1 and R1 for the chord opened Windows' window picker on the PC | `8d1a3f5`, merge `73e1e99` |
 | 2026-12-16 | In a config with Window Select, a key bound to Create goes out once as Create comes up, not as it goes down, and not at all while the TV's overlay chord is made: default_windows_config binds Create to Tab, and holding Create for the chord sent a Tab to the PC. A config without Window Select, a modifier alone and rapid fire still hold the key | `d02ffb2`, `7888800`, merge `0c378ec` |
 | 2026-12-17 | Use TV cursor: a setting each controller keeps for itself, off by default, under a new heading, Mouse, in its settings window. On, while the TV says its cursor is on, the controller's mouse (the gyro's, the stick's and the touchpad's movement, the buttons it holds, its taps and the wheel) goes to the TV's cursor instead of Windows', so it clicks the TV's own buttons, the stats' pin and compact buttons among them, as well as Windows. An aurora-tv that does not say its cursor is on gets the mouse in Windows, as before. | `ed1fcd5` |
+| 2026-12-18 | Use TV cursor, from its code review: a click Windows makes while Window Select holds Alt waits for Windows' cursor to catch up with the TV's, so it lands where the TV's cursor is: the movement before it goes to the TV at once, nothing after it until it has gone, 300 ms at most, and Alt stays down until it has gone. The touchpad no longer throws the cursor when its mouse changes side mid-touch: a change of side forgets the places it read. The configs page's self-test counts the setting | `7857308` |
 
 ## Files changed
 
@@ -246,7 +247,7 @@ of 0.9.7.7, with its usbip.exe and the files that loads).
  .github/ISSUE_TEMPLATE/config.yml             |     5 +
  .github/ISSUE_TEMPLATE/feature-request.yml    |    22 +
  .gitignore                                    |    43 +-
- CHANGES.md                                    |   526 +
+ CHANGES.md                                    |   527 +
  LINK                                          |     0
  README.md                                     |   307 +-
  THIRD-PARTY-NOTICES.txt                       |   627 +
@@ -406,21 +407,21 @@ of 0.9.7.7, with its usbip.exe and the files that loads).
  src/input/gyro_calibration.inl                |   168 +
  src/input/gyro_calibration_fetch.inl          |    99 +
  src/input/gyro_hold.inl                       |    48 +
- src/input/gyro_mouse.inl                      |  1251 ++
+ src/input/gyro_mouse.inl                      |  1258 ++
  src/input/held_edges.inl                      |    67 +
  src/input/key_pulse.inl                       |   106 +
  src/input/keyboard_device.inl                 |   429 +
  src/input/media_keys.inl                      |    95 +
  src/input/mic_report.inl                      |    41 +
- src/input/mouse_device.inl                    |   350 +
+ src/input/mouse_device.inl                    |   371 +
  src/input/mouse_exclusive.inl                 |   138 +
  src/input/mouse_held.inl                      |   126 +
- src/input/mouse_route.inl                     |   356 +
+ src/input/mouse_route.inl                     |   502 +
  src/input/osk.inl                             |   228 +
  src/input/pad_press.inl                       |   116 +
- src/input/rebind.inl                          |  1686 ++
+ src/input/rebind.inl                          |  1696 ++
  src/input/stick_mouse.inl                     |   486 +
- src/input/touch_mouse.inl                     |  1711 ++
+ src/input/touch_mouse.inl                     |  1742 ++
  src/input/trigger_click.inl                   |   864 +
  src/input/trigger_effect.inl                  |   637 +
  src/input/window_select.inl                   |   195 +
@@ -439,7 +440,7 @@ of 0.9.7.7, with its usbip.exe and the files that loads).
  src/usbip/wire.inl                            |   103 +
  tests/audio_haptics_dsp_test.cpp              |   250 +
  tests/binding_names_test.cpp                  |   317 +
- tests/bridge_handshake_test.cpp               |   631 +
+ tests/bridge_handshake_test.cpp               |   712 +
  tests/button_layout_test.cpp                  |  1232 ++
  tests/capped_log_test.cpp                     |   140 +
  tests/config_store_test.cpp                   |  1388 ++
@@ -469,7 +470,7 @@ of 0.9.7.7, with its usbip.exe and the files that loads).
  tests/mic_report_test.cpp                     |    64 +
  tests/mic_ring_test.cpp                       |   226 +
  tests/mouse_held_test.cpp                     |   162 +
- tests/mouse_route_test.cpp                    |   331 +
+ tests/mouse_route_test.cpp                    |   459 +
  tests/nickname_test.cpp                       |    98 +
  tests/old_devices_rule_test.cpp               |   131 +
  tests/osk_test.cpp                            |    81 +
@@ -498,7 +499,7 @@ of 0.9.7.7, with its usbip.exe and the files that loads).
  tests/stream_commands_test.cpp                |   118 +
  tests/taskbar_rule_test.cpp                   |    46 +
  tests/tests_main.cpp                          |   217 +
- tests/touch_mouse_test.cpp                    |  2599 +++
+ tests/touch_mouse_test.cpp                    |  2664 +++
  tests/tray_menu_test.cpp                      |   340 +
  tests/trigger_click_test.cpp                  |   928 ++
  tests/trigger_effect_test.cpp                 |   529 +
@@ -514,7 +515,7 @@ of 0.9.7.7, with its usbip.exe and the files that loads).
  tests/window_open_rule_test.cpp               |    43 +
  tests/window_select_test.cpp                  |   181 +
  tests/window_size_rule_test.cpp               |   129 +
- tools/controller-config-test-client.html      | 21138 ++++++++++++++++++++++++
+ tools/controller-config-test-client.html      | 21141 ++++++++++++++++++++++++
  tools/create-desktop-shortcut.bat             |    46 +
  tools/create-desktop-shortcut.ps1             |   148 +
  tools/osk-mockups.py                          |   103 +
@@ -522,5 +523,5 @@ of 0.9.7.7, with its usbip.exe and the files that loads).
  tools/sbc-golden-gen/ffmpeg_side.cpp          |   117 +
  tools/sbc-golden-gen/ffmpeg_side.h            |    15 +
  tools/sbc-golden-gen/main.cpp                 |   131 +
- 281 files changed, 92040 insertions(+), 6138 deletions(-)
+ 281 files changed, 92533 insertions(+), 6138 deletions(-)
 ```
