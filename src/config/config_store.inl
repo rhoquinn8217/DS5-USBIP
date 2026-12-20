@@ -633,8 +633,15 @@ inline bool rename_config(const std::string &oldName, const std::string &newName
         *error = "name must be letters, digits, _ or - (max 48), and not a reserved name";
         return false;
     }
-    if (lower(newName) == lower(oldName)) return true;          // nothing to do
-    {
+    // ⛔ THE SAME NAME IN OTHER CAPITALS IS A RENAME. It was taken for nothing to
+    // do and answered as done, so "ds5" asked to become "DS5" stayed "ds5" while
+    // the configs window said "renamed to DS5" (rhoquinn8217, 2026-12-20).
+    // ➡️ Only the very same spelling is nothing to do. The other capitals name
+    // the same file, so the check for a name in use is not asked of it, and
+    // NTFS renames a file to its own name in other capitals in place.
+    if (newName == cfg.name) return true;                       // nothing to do
+    const bool capitalsOnly = lower(newName) == lower(cfg.name);
+    if (!capitalsOnly) {
         std::lock_guard<std::mutex> lock(g_mutex);
         if (g_files.count(lower(newName))) {
             *error = newName + " already exists";
