@@ -1219,8 +1219,16 @@ int run_config_store_tests()
         // ⛔ Renaming onto a name in use would silently destroy the other one.
         CTM_CHECK(!cs::rename_config("newname", "other", &error));
         CTM_CHECK(contains(error, "already exists"));
+        // Each refusal says which rule: the configs window shows it to the
+        // person who typed the name.
         CTM_CHECK(!cs::rename_config("newname", "shared", &error));
+        CTM_CHECK_EQ(error, std::string("shared is a reserved name"));
         CTM_CHECK(!cs::rename_config("newname", "bad name", &error));
+        CTM_CHECK_EQ(error, std::string("name must be letters, digits, _ or - (max 48)"));
+        CTM_CHECK(!cs::copy_config("newname", "Archive", &error));
+        CTM_CHECK_EQ(error, std::string("Archive is a reserved name"));
+        CTM_CHECK(!cs::create_config("shared", &error));
+        CTM_CHECK_EQ(error, std::string("shared is a reserved name"));
         // the original survived every refusal
         cs::ConfigFile still;
         CTM_CHECK(cs::find_config("newname", &still));
