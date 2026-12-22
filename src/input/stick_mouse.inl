@@ -327,7 +327,8 @@ inline void step(const void *deviceKey, const std::string &section,
     st.carryX = fx - static_cast<float>(px);
     st.carryY = fy - static_cast<float>(py);
     if (px != 0 || py != 0) {
-        ctm_gyro_mouse::shared_mailbox().push(ctm_gyro_mouse::MouseDelta{px, py});
+        // ⓘ Routed: the TV's cursor when this pad's mouse goes there (mouse_route.inl).
+        ctm_gyro_mouse::push_for(deviceKey, ctm_gyro_mouse::MouseDelta{px, py});
         ctm_gyro_mouse_ensure_mouse_started();
     }
 }
@@ -430,7 +431,7 @@ inline void scroll_step(const void *deviceKey, const std::string &section,
     if (ticks != 0) {
         st.scrollCarry -= static_cast<float>(ticks);
         const bool natural = device_config_bool(section.c_str(), stick_key(driving, "scroll_natural").c_str(), false);
-        ctm_mouse_device::add_wheel(natural ? -ticks : ticks);
+        ctm_mouse_device::add_wheel_for(deviceKey, natural ? -ticks : ticks);
         ctm_gyro_mouse_ensure_mouse_started();
     }
 }

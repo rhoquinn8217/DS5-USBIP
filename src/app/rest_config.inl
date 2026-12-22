@@ -516,6 +516,7 @@ static std::string rest_keys_json()
 {"key":"gyro_stick_invert","type":"int","min":0,"max":3,"default":0,"name":"Gyro stick invert","help":"0 neither, 1 left and right, 2 up and down, 3 both."},
 {"key":"device_tag_mode","type":"choice","choices":["auto","type","serial","ip","custom"],"default":"auto","help":"What this controller is called when it is bridged: a random name, its type, its serial or MAC, the IP address of the TV it is bridged from, or a custom tag. Up to 20 characters, the rest cut off; another with the same tag gets (2), (3)."},
 {"key":"device_tag","type":"string","default":"","help":"This controller's own tag, up to 20 characters."},
+{"key":"tv_cursor","type":"bool","default":false,"name":"Use TV cursor","help":"On: this controller's mouse moves the TV's cursor, and its clicks reach the TV's own buttons as well as Windows. Needs the TV's cursor on."},
 {"key":"audio_output","type":"choice","choices":["auto","headset","headset_mono","speaker","off"],"default":"auto","help":"Where controller audio goes. auto follows the controller's headphone jack: the headphones while something is plugged in, the speaker while nothing is. The mode also decides which volume keys apply."},
 {"key":"speaker_volume","type":"int","min":0,"max":100,"default":100,"help":"Controller speaker level. 100 is maximum."},
 {"key":"headset_volume","type":"int","min":0,"max":100,"default":100,"help":"Controller headset jack level. 100 is maximum."},

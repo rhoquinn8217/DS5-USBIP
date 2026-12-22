@@ -64,6 +64,33 @@ public:
         pads_.erase(deviceKey);
     }
 
+    // ⭐ What the virtual mouse presses, with each pad's mask passed through
+    // keep(pad, mask) first: mouse_route.inl leaves out a pad's buttons that
+    // are the TV's. ⓘ keep must not call back into this store.
+    template <typename Keep>
+    uint8_t combined(Keep keep) const
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        uint8_t out = 0;
+        for (const auto &entry : pads_) {
+            uint8_t pad = 0;
+            for (uint8_t mask : entry.second.held) pad = static_cast<uint8_t>(pad | mask);
+            out = static_cast<uint8_t>(out | keep(entry.first, pad));
+        }
+        return out;
+    }
+
+    // One pad's buttons, every level OR'd.
+    uint8_t pad_mask(const void *deviceKey) const
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        const auto it = pads_.find(deviceKey);
+        if (it == pads_.end()) return 0;
+        uint8_t out = 0;
+        for (uint8_t mask : it->second.held) out = static_cast<uint8_t>(out | mask);
+        return out;
+    }
+
     // What the host should see held: every level of every pad, OR'd.
     uint8_t combined() const
     {

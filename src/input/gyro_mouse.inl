@@ -59,6 +59,9 @@
 // ⓘ The trigger's hold on this pad's cursor, which gate_open reads. Depends on
 // nothing, so the trigger's tests include the real one too.
 #include "input/gyro_hold.inl"
+// ⓘ Where each pad's mouse goes, Windows or the TV's cursor. Depends on
+// nothing, so this file still compiles in the test binary.
+#include "input/mouse_route.inl"
 
 namespace ctm_gyro_mouse {
 
@@ -598,6 +601,32 @@ inline void warp_cursor_to_centre()
     }
 }
 
+// ⭐ The recentre for one pad. On the TV's route (mouse_route.inl) the TV's
+// cursor goes to the middle of the screen Windows' cursor is on, which is the
+// streamed one: Windows' cursor follows the TV's there. A warp of Windows'
+// cursor alone would be pulled back by the TV's next move. ⓘ Physical pixels:
+// the listener is per-monitor DPI aware (main.cpp), so these are the host
+// pixels the TV is sent.
+inline void centre_for(const void *pad)
+{
+    if (pad != nullptr && mouse_route::shared().to_tv(pad)) {
+        long w = GetSystemMetrics(SM_CXSCREEN);
+        long h = GetSystemMetrics(SM_CYSCREEN);
+        POINT at;
+        if (GetCursorPos(&at)) {
+            MONITORINFO mi = {};
+            mi.cbSize = sizeof(mi);
+            const HMONITOR mon = MonitorFromPoint(at, MONITOR_DEFAULTTOPRIMARY);
+            if (mon != nullptr && GetMonitorInfoW(mon, &mi)) {
+                w = mi.rcMonitor.right - mi.rcMonitor.left;
+                h = mi.rcMonitor.bottom - mi.rcMonitor.top;
+            }
+        }
+        if (w > 0 && h > 0 && mouse_route::shared().centre(pad, w, h)) return;
+    }
+    warp_cursor_to_centre();
+}
+
 // ⭐ READ AND PUT BACK THE REAL CURSOR, for the touchpad (touch_mouse.inl):
 // a touch that turns out to be a tap, a scroll or a press puts the cursor
 // back where it was, rather than holding every move back to find out first.
@@ -701,7 +730,7 @@ public:
         if (cfg.recenter.when != GateWhen::Off) {
             const bool down = gate_open(cfg.recenter, lay, d, len);
             if (down && !recenterWasDown_) {
-                warp_cursor_to_centre();
+                centre_for(key_);
             }
             recenterWasDown_ = down;
         } else {
@@ -1096,6 +1125,45 @@ inline MouseMailbox &shared_mailbox()
     return m;
 }
 
+// ⭐ ONE PAD'S MOUSE, ROUTED (mouse_route.inl): to the TV's cursor while that
+// pad's mouse goes to the TV, else to the virtual mouse and Windows' own
+// cursor, as before. The gyro, the stick and the touchpad all move through
+// these, so the setting moves every one of them.
+inline void push_for(const void *pad, const MouseDelta &delta)
+{
+    if (mouse_route::shared().move(pad, delta.dx, delta.dy)) return;
+    shared_mailbox().push(delta);
+}
+
+// Whether this pad's mouse goes to the TV now: the touchpad forgets the
+// places it read when that changes (touch_mouse.inl).
+inline bool to_tv_for(const void *pad)
+{
+    return mouse_route::shared().to_tv(pad);
+}
+
+// The touchpad's read and put-back of the cursor (touch_mouse.inl).
+inline bool cursor_read_for(const void *pad, long *x, long *y)
+{
+    if (mouse_route::shared().cursor_read(pad, x, y)) return true;
+    return cursor_read(x, y);
+}
+
+inline void cursor_place_for(const void *pad, long x, long y)
+{
+    if (mouse_route::shared().cursor_place(pad, x, y)) return;
+    cursor_place(x, y);
+}
+
+// Movement still waiting for the virtual mouse, dropped before a put-back.
+// ⓘ Nothing is dropped on the TV's route: its put-back counts the movement
+// still waiting (mouse_route.inl).
+inline void clear_for(const void *pad)
+{
+    if (mouse_route::shared().to_tv(pad)) return;
+    shared_mailbox().clear();
+}
+
 // Diagnostic: raw |yaw| magnitude, pre-scale, exposed for tuning the way the
 // DS5Dongle portal exposes its own gyro magnitude.
 inline std::atomic<uint32_t> g_diag_last_dx{0};
@@ -1161,7 +1229,7 @@ inline void on_ds5_input(const void *deviceKey,
     // the report path where it would need a mutex 250 times a second.
     g.set_calibration(ctm_gyro_calib::scale_for(deviceKey));
     if (g.on_report(*pad.layout, d, len, section, &delta)) {
-        shared_mailbox().push(delta);
+        push_for(deviceKey, delta);
         g_diag_last_dx.store(static_cast<uint32_t>(delta.dx < 0 ? -delta.dx : delta.dx));
         g_diag_last_dy.store(static_cast<uint32_t>(delta.dy < 0 ? -delta.dy : delta.dy));
     }

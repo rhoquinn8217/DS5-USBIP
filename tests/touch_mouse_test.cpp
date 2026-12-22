@@ -60,6 +60,13 @@ int g_oskProgram = -1;
 long g_cursorX = 0;
 long g_cursorY = 0;
 int g_placeCount = 0;
+// ⓘ The TV's route (mouse_route.inl), for a change of side mid-touch: there
+// the cursor reads as the sum of the moves sent the TV's way, a place that
+// never agrees with Windows' cursor.
+bool g_toTv = false;
+long g_tvX = 0;
+long g_tvY = 0;
+int g_tvPlaceCount = 0;
 // ⓘ The time of the step each click was asked for in. The real mouse merges
 // clicks asked for in the same moment into one (mouse_device.inl), so two
 // clicks at one time here are ONE click on the PC.
@@ -73,6 +80,10 @@ void reset_stubs()
     g_cursorX = 0;
     g_cursorY = 0;
     g_placeCount = 0;
+    g_toTv = false;
+    g_tvX = 0;
+    g_tvY = 0;
+    g_tvPlaceCount = 0;
     g_stepNow = 0;
     g_clickTimes.clear();
     g_dropX = -1;
@@ -226,6 +237,37 @@ inline void cursor_place(long x, long y)
     g_cursorY = y;
     ++g_placeCount;
 }
+// ⓘ The per-pad calls (mouse_route.inl routes them in the listener). Here
+// every pad's mouse is Windows' unless a test puts it on the TV's route
+// (g_toTv), so each is the call above.
+inline bool to_tv_for(const void *) { return g_toTv; }
+inline void push_for(const void *, const MouseDelta &d)
+{
+    if (!g_toTv) {
+        shared_mailbox().push(d);
+        return;
+    }
+    g_tvX += d.dx;
+    g_tvY += d.dy;
+}
+inline bool cursor_read_for(const void *, long *x, long *y)
+{
+    if (!g_toTv) return cursor_read(x, y);
+    *x = g_tvX;
+    *y = g_tvY;
+    return true;
+}
+inline void cursor_place_for(const void *, long x, long y)
+{
+    if (!g_toTv) {
+        cursor_place(x, y);
+        return;
+    }
+    g_tvX = x;
+    g_tvY = y;
+    ++g_tvPlaceCount;
+}
+inline void clear_for(const void *) { shared_mailbox().clear(); }
 }  // unnamed -- internal linkage, see the note above
 } // namespace ctm_gyro_mouse
 
@@ -238,6 +280,8 @@ inline void add_click(uint8_t mask)
     ++g_clickCount;
     g_clickTimes.push_back(g_stepNow);
 }
+inline void add_wheel_for(const void *, int ticks) { add_wheel(ticks); }
+inline void add_click_for(const void *, uint8_t mask) { add_click(mask); }
 inline void set_drag_for(const void *deviceKey, uint8_t mask)
 {
     if (mask == 0 && g_dragFor.count(deviceKey) != 0) g_dropX = g_cursorX;
@@ -620,6 +664,35 @@ int run_touch_mouse_tests()
         run_step(r, 215);
         CTM_CHECK_EQ(g_clickCount, 1);
         CTM_CHECK_EQ(static_cast<int>(g_cursorX), 1000);
+    }
+
+    section("touch: a change of side mid-touch puts nothing back across it");
+    {
+        // ⭐ The code review of 2026-12-17: the place the touch began, read on
+        // Windows' cursor, was put back on the TV's route, where the cursor
+        // reads as the moves sent the TV's way: a throw of ~1000 px.
+        reset_stubs();
+        fresh_device();
+        g_cfg["touchpad_to_mouse"] = "true";
+        g_cfg["touchpad_tap_click"] = "true";
+        g_cursorX = 1000;
+        g_cursorY = 500;
+        auto r = rest_report();
+        set_point(r, 0, true, 1, 300, 300);    // lands on Windows' route
+        run_step(r, 0);
+        set_point(r, 0, true, 1, 350, 310);
+        run_step(r, 40);
+        g_toTv = true;                         // the route goes to the TV mid-touch
+        set_point(r, 0, true, 1, 384, 312);
+        run_step(r, 120);
+        CTM_CHECK(g_tvX > 0);                  // the finger moves the TV's cursor now
+        const long tvAfterMove = g_tvX;
+        set_point(r, 0, false, 1, 384, 312);   // a tap, rolled
+        run_step(r, 180);
+        run_step(r, 215);
+        CTM_CHECK_EQ(g_tvPlaceCount, 0);       // ⭐ nothing put back across the change
+        CTM_CHECK_EQ(g_tvX, tvAfterMove);
+        CTM_CHECK_EQ(g_clickCount, 1);         // and the tap still clicks, where the cursor is
     }
 
     section("touch: a double tap's second click lands exactly on the first");

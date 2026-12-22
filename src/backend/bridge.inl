@@ -20,6 +20,8 @@
         MsgMicAudio = 12,       // raw PCM audio: aurora-tv -> CTM-USBIP, the controller microphone
         MsgAudioHold = 13,      // reserved: never sent by the TV nor acted on here; the number stays taken
         MsgOpenConfig = 14,     // aurora-tv -> CTM-USBIP: open the settings window on this device (the overlay's DS5-USBIP button)
+        MsgTvCursor = 15,       // aurora-tv -> CTM-USBIP: the TV's cursor is on (1) or off (0); after the handshake and on every change
+        MsgPointer = 16,        // CTM-USBIP -> aurora-tv: a controller's mouse, for the TV's cursor (mouse_route.inl)
     };
 
     // ⛔ THESE NUMBERS ARE ON THE WIRE. The TV keeps its own copy of this list
@@ -28,7 +30,8 @@
     // other, and either end ignores a number it does not know, so a value
     // that moved would fail nowhere: a feature would just stop. A number is
     // never changed or reused; a new message takes the next one in both.
-    static_assert(MsgHello == 1 && MsgMicAudio == 12 && MsgAudioHold == 13 && MsgOpenConfig == 14,
+    static_assert(MsgHello == 1 && MsgMicAudio == 12 && MsgAudioHold == 13 && MsgOpenConfig == 14 &&
+                  MsgTvCursor == 15 && MsgPointer == 16,
                   "bridge message numbers are fixed: see the note above");
 
 #pragma pack(push, 1)
@@ -62,6 +65,28 @@
         uint32_t report_descriptor_len;
         uint8_t reserved[28];
     };
+
+    // ⭐ THE TV'S CURSOR, BOTH WAYS (rhoquinn8217, 2026-12-17: a per-controller
+    // switch so *"the controller's mouse binding"* uses the TV cursor, and
+    // *"the cursor can click the compact and pin buttons when the stats are
+    // show on the stream"*). The TV says whether its cursor is on; while it is,
+    // a controller with tv_cursor on sends its mouse there, and the TV moves
+    // its cursor, tries its own buttons for a click, and tells Windows the
+    // rest. ⓘ Neither needs a newer level: an end that does not know a type
+    // drops it (the read loop below; the TV's dispatch likewise), so an older
+    // TV never says on, and is never sent a POINTER.
+    struct TvCursor {
+        uint8_t on;             // 1: the TV's cursor is on
+        uint8_t reserved[3];
+    };
+    struct Pointer {
+        int16_t dx;             // host pixels since the last message, + right
+        int16_t dy;             // + down
+        uint8_t buttons;        // the whole state held now: bit 0 left, 1 right, 2 middle
+        int8_t wheel;           // wheel clicks since the last message, + up
+        uint8_t reserved[2];
+    };
+    static_assert(sizeof(TvCursor) == 4 && sizeof(Pointer) == 8, "the TV reads these sizes");
 
     struct HostConfig {
         uint32_t bt_pace_us;
@@ -491,6 +516,24 @@ public:
         return clientSocket_.load() != INVALID_SOCKET && handshakeDone_.load();
     }
 
+    // ⭐ The TV's cursor, as this connection's TV last said (MsgTvCursor). ⓘ A
+    // reconnect clears it until the TV says it again.
+    bool tv_cursor_on() const override
+    {
+        return tvCursorOn_.load() && link_ready();
+    }
+
+    bool send_pointer(int16_t dx, int16_t dy, uint8_t buttons, int8_t wheel, std::wstring *error) override
+    {
+        CtmBridgeProtocol::Pointer pointer = {};
+        pointer.dx = dx;
+        pointer.dy = dy;
+        pointer.buttons = buttons;
+        pointer.wheel = wheel;
+        return send_message(CtmBridgeProtocol::MsgPointer, CtmBridgeProtocol::kFlagOk, 0,
+                            reinterpret_cast<const uint8_t *>(&pointer), sizeof(pointer), error);
+    }
+
     bool send_output_report(const std::vector<uint8_t> &report, bool paced, std::wstring *error) override
     {
         if (!link_ready()) {
@@ -698,6 +741,8 @@ private:
             // ⓘ Cleared BEFORE the socket is stored: a sender that sees the new
             // socket then sees the flag clear.
             handshakeDone_.store(false);
+            // ⓘ And the TV's cursor: a new connection's TV says it again.
+            tvCursorOn_.store(false);
             clientSocket_.store(client);
 
             CtmBridgeMessage hello;
@@ -1062,6 +1107,14 @@ private:
                 // The TV's DS5-USBIP button. ⛔ This is the read loop: the
                 // owner's callback hands the opening to a thread of its own.
                 fire_open_config_callback();
+            } else if (message.header.type == CtmBridgeProtocol::MsgTvCursor) {
+                // The TV's cursor on or off. ⓘ Each controller reads it on its
+                // next report (usbip/device.inl), so nothing more happens here.
+                const bool on = !message.payload.empty() && message.payload[0] != 0;
+                if (tvCursorOn_.exchange(on) != on) {
+                    device_log::bridge_s() << "bridge peer: the TV's cursor is "
+                                           << (on ? "on" : "off") << std::endl;
+                }
             } else if (message.header.type == CtmBridgeProtocol::MsgLog ||
                        message.header.type == CtmBridgeProtocol::MsgError) {
                 std::string text(message.payload.begin(), message.payload.end());
@@ -1277,6 +1330,8 @@ private:
     std::atomic<SOCKET> clientSocket_{INVALID_SOCKET};
     // False from a connection's accept until its HOST_CONFIG is out; see accept_client().
     std::atomic<bool> handshakeDone_{false};
+    // What this connection's TV last said of its cursor (MsgTvCursor).
+    std::atomic<bool> tvCursorOn_{false};
     CtmBridgeProtocol::DeviceCaps capsRaw_ = {};
     // Guards capsRaw_.serial only -- see caps(). Mutable so caps() can stay const.
     mutable std::mutex serialMutex_;

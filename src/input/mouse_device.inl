@@ -23,6 +23,7 @@
 // ⓘ Outside the namespace: the per-pad store is its own, and the test binary
 // includes it without any of this file's device machinery.
 #include "mouse_held.inl"
+#include "mouse_route.inl"
 
 namespace ctm_mouse_device {
 
@@ -62,6 +63,14 @@ inline std::atomic<int> g_wheelPending{0};
 
 inline void add_wheel(int clicks) { g_wheelPending.fetch_add(clicks, std::memory_order_relaxed); }
 
+// ⭐ One pad's wheel: its TV's while that pad's mouse goes to the TV
+// (mouse_route.inl), else this mouse's, as above.
+inline void add_wheel_for(const void *deviceKey, int clicks)
+{
+    if (mouse_route::shared().wheel(deviceKey, clicks)) return;
+    add_wheel(clicks);
+}
+
 // ⭐⭐ THE HELD BUTTONS, KEPT PER PAD (rhoquinn8217, 2026-09-15: a DS4 and an
 // Xbox pad bridged together, and a drag with the Xbox pad's RT arrived as
 // *"double or multi clicking"*).
@@ -95,6 +104,14 @@ inline void set_buttons_for(const void *deviceKey, uint8_t mask)
 inline std::atomic<uint8_t> g_clickPending{0};
 inline void add_click(uint8_t mask) { g_clickPending.fetch_or(mask, std::memory_order_relaxed); }
 
+// ⭐ One pad's tap: its TV holds the click while that pad's mouse goes to the
+// TV (mouse_route.inl), else this mouse does, as above.
+inline void add_click_for(const void *deviceKey, uint8_t mask)
+{
+    if (mouse_route::shared().click(deviceKey, mask)) return;
+    add_click(mask);
+}
+
 // ⭐ A HELD button, for dragging. Distinct from both of the above: the rebinder
 // owns a level it rewrites every report, and add_click is a momentary pulse.
 // A drag is neither -- it is held across many reports by something that is not
@@ -120,6 +137,9 @@ inline void set_trigger_buttons_for(const void *deviceKey, uint8_t mask)
 inline void forget_device(const void *deviceKey)
 {
     g_held.forget(deviceKey);
+    // ⓘ And where its mouse went. Its TV lets go of what the bridge held as
+    // the bridge ends.
+    mouse_route::shared().forget(deviceKey);
 }
 
 inline void pump_loop()
@@ -139,16 +159,44 @@ inline void pump_loop()
     // ⭐ What the HOST actually received, which is NOT the same as what we last
     // computed. See where it is committed, below.
     uint8_t lastSent = 0;
+    // Windows clicks that waited for Windows' cursor, as last logged.
+    unsigned long long waitsLogged = 0;
 
     while (g_running.load() && !g_stop.load()) {
         int8_t dx = 0, dy = 0;
         const bool moved = ctm_gyro_mouse::shared_mailbox().drain(&dx, &dy);
+        const long long nowMs =
+            std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now().time_since_epoch()).count();
+
+        // ⭐ A WINDOWS CLICK ON THE TV'S ROUTE WAITS FOR WINDOWS' CURSOR
+        // (mouse_route.inl): Window Select's, which Windows' cursor reaches a
+        // network trip after the TV's. Read here, where the clicks go out,
+        // and only while one waits. Its clicks go as a tap's do.
+        if (mouse_route::shared().waiting()) {
+            long cx = 0;
+            long cy = 0;
+            const bool have = ctm_gyro_mouse::cursor_read(&cx, &cy);
+            const uint8_t due = mouse_route::shared().settle(nowMs, have, cx, cy);
+            if (due != 0) g_clickPending.fetch_or(due, std::memory_order_relaxed);
+            const unsigned long long ended = mouse_route::shared().waits_ended();
+            if (ended != waitsLogged) {
+                waitsLogged = ended;
+                device_log::input(device_log::msg()
+                    << "mouse: a Windows click on the TV's route waited "
+                    << mouse_route::shared().last_wait_ms() << " ms for Windows' cursor");
+            }
+        }
 
         // ⭐ A button or a wheel click is worth a report on its own -- waiting
         // for movement would mean a click did nothing while the pad was still.
         // ⓘ Every level of every pad, OR'd: a button is down while ANY pad holds
         // it, which is the only meaning one mouse shared by several pads can have.
-        uint8_t buttons = g_held.combined();
+        // ⭐ Less what is the TV's: a pad whose mouse goes to its TV presses
+        // there (mouse_route.inl), and a press here as well would be two clicks.
+        uint8_t buttons = g_held.combined([](const void *pad, uint8_t mask) {
+            return mouse_route::shared().windows_bits(pad, mask);
+        });
         int wheel = g_wheelPending.exchange(0, std::memory_order_relaxed);
         if (wheel > 127) wheel = 127;
         if (wheel < -127) wheel = -127;
@@ -157,9 +205,6 @@ inline void pump_loop()
         // is in flight, hold it ~30ms, then release. Sequential taps become
         // sequential clicks, which is what makes a double-tap a double-click
         // with no special case.
-        const long long nowMs =
-            std::chrono::duration_cast<std::chrono::milliseconds>(
-                std::chrono::steady_clock::now().time_since_epoch()).count();
         if (clickDown == 0) {
             clickDown = g_clickPending.exchange(0, std::memory_order_relaxed);
             if (clickDown != 0) clickDownAtMs = nowMs;
@@ -316,4 +361,11 @@ void ctm_gyro_mouse_ensure_mouse_started()
 void mouse_forget_device(const void *deviceKey)
 {
     ctm_mouse_device::forget_device(deviceKey);
+}
+
+// ⓘ The same shape for device.inl's end of a report: every mouse button this
+// controller holds, on every level, for mouse_route.inl.
+uint8_t mouse_held_for(const void *deviceKey)
+{
+    return ctm_mouse_device::g_held.pad_mask(deviceKey);
 }

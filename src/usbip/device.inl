@@ -340,6 +340,53 @@ public:
         }
     }
 
+    // ⭐ WHERE THIS CONTROLLER'S MOUSE GOES (input/mouse_route.inl): to the
+    // TV's cursor while its TV says its cursor is on AND its own tv_cursor
+    // setting is on, else to Windows' cursor, as always. Decided before the
+    // mouse hooks run, so a whole report goes one way. ⓘ The setting is read
+    // only while the TV says on: on an older TV, or with the TV's cursor off,
+    // this is one flag a report.
+    void route_mouse()
+    {
+        const bool tvOn = backend_ != nullptr && backend_->tv_cursor_on();
+        bool toTv = false;
+        if (tvOn) {
+            const std::string section = controller_settings_section(
+                device_section_for(profile_.device_descriptor), controller_section());
+            toTv = device_config_bool(section.c_str(), "tv_cursor", false);
+        }
+        if (mouse_route::shared().set_route(this, toTv, mouse_held_for(this))) {
+            device_log::input(device_log::msg()
+                << "mouse: " << (toTv ? "to the TV's cursor (tv_cursor on, the TV's cursor on)"
+                                      : tvOn ? "to Windows' cursor (tv_cursor off)"
+                                             : "to Windows' cursor (the TV's cursor off)"));
+        }
+    }
+
+    // ...and once the hooks have run, what its TV is due now, if anything.
+    void send_mouse_to_tv()
+    {
+        const long long nowMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now().time_since_epoch()).count();
+        mouse_route::Pointer m;
+        if (!mouse_route::shared().take(this, mouse_held_for(this), window_select_alt_held(this),
+                                        nowMs, &m)) {
+            return;
+        }
+        std::wstring error;
+        if (backend_ != nullptr && backend_->send_pointer(m.dx, m.dy, m.buttons, m.wheel, &error)) {
+            pointerFailed_ = false;
+            return;
+        }
+        // ⓘ Once per run of failures: a connection gone mid-report fails
+        // every report until the bridge reconnects or ends.
+        if (!pointerFailed_) {
+            pointerFailed_ = true;
+            device_log::input(device_log::msg() << "mouse: the TV's cursor was not sent: "
+                                                << narrow_ascii(error));
+        }
+    }
+
     // ⭐ WHETHER ITS SESSION IS A CONTROLLER'S (config_store::kind_supports_config),
     // told by the agent. A DS5Dongle's keyboard half carries the dongle's
     // DualSense ids, and so a button layout, but bridges as a session of its
@@ -722,6 +769,8 @@ public:
         // a mouse delta into the mailbox. No-op for a pad whose layout has no
         // motion sensor (an Xbox pad, one with no layout) and when no gate is
         // configured.
+        // ⭐ First, where this report's mouse goes: Windows, or the TV's cursor.
+        route_mouse();
         ctm_gyro_mouse::on_ds5_input(this, profile_.device_descriptor, linked_config(),
                                      report.data, report.length);
 
@@ -787,6 +836,10 @@ public:
         // gyro_to_stick_gate_type is set.
         ctm_gyro_mouse::apply_stick(this, profile_.device_descriptor,
                                     report.data, report.length);
+
+        // ⭐ And what this report's mouse owes the TV, once every hook has had
+        // its say: the movement, the buttons and the wheel in one message.
+        send_mouse_to_tv();
 
         enqueue_input_report(report);
     }
@@ -2443,6 +2496,9 @@ private:
     // controller's: set_controller_section, set_controller_kind.
     std::string controllerSection_;
     std::atomic_bool controllerKind_{true};
+    // A POINTER to the TV failed, and has not gone since (send_mouse_to_tv).
+    // ⓘ Only this device's input thread touches it.
+    bool pointerFailed_ = false;
     // Its two sound gains, from its own section (audio_gain.inl): -1 for
     // none. Read on its sound stream's thread, re-read by refresh_gains.
     std::atomic<int> hapticsGain_{-1};

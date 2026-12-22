@@ -74,6 +74,18 @@ public:
     }
     virtual bool send_output_report(const std::vector<uint8_t> &report, bool paced, std::wstring *error) = 0;
 
+    // ⭐ THE TV'S CURSOR (mouse_route.inl): whether the TV this bridge comes
+    // from has its cursor on, as it last said (a TV_CURSOR message), and the
+    // controller's mouse sent there in a POINTER message. False and a no-op
+    // where there is no TV, and on a TV too old to say: its controllers'
+    // mouse goes to Windows, as always.
+    virtual bool tv_cursor_on() const { return false; }
+    virtual bool send_pointer(int16_t dx, int16_t dy, uint8_t buttons, int8_t wheel, std::wstring *error)
+    {
+        (void)dx; (void)dy; (void)buttons; (void)wheel; (void)error;
+        return false;
+    }
+
     // Composite: forward an OUT report tagged with the physical OUT endpoint it
     // targets (carried in the bridge message's request_id). Default ignores the
     // endpoint -- single-interface backends have one OUT pipe.

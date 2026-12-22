@@ -245,6 +245,12 @@ inline TouchPoint read_point(const uint8_t *data, size_t base)
 // Per-controller state, keyed by device pointer like the gyro registry --
 // unique, always present, and unlike a serial never empty or shared.
 struct TouchState {
+    // ⓘ Whose state this is, for where its cursor reads, put-backs and
+    // clicks go (mouse_route.inl). Set by step() every report.
+    const void *pad = nullptr;
+    // ...and which side its places below were read on: the TV's route, or
+    // Windows' cursor (forget_places()).
+    bool routeTv = false;
     // Cursor tracking (one finger).
     bool cursorTracking = false;
     int cursorId = -1;
@@ -266,6 +272,7 @@ struct TouchState {
     int pressY0 = 0;
     long placeX = 0;              // where the cursor was last put back to
     long placeY = 0;
+    bool placeValid = false;      // ...unless forgotten (forget_places())
     long long checkUntil = 0;     // and when to stop checking it stayed there
     // The real cursor's recent path while a finger is down, and the finger's,
     // one sample every few ms, for "a moment before the press".
@@ -641,7 +648,7 @@ inline const char *tap_other(const void *deviceKey, const std::string &section,
     switch (target.kind) {
         case binding::kMouseWheel:
             // ⓘ One click of the wheel for one tap, as one press of a button gives.
-            ctm_mouse_device::add_wheel(target.wheel);
+            ctm_mouse_device::add_wheel_for(deviceKey, target.wheel);
             ctm_gyro_mouse_ensure_mouse_started();
             return "wheel";
         case binding::kKey:
@@ -673,7 +680,7 @@ inline void hold_begin(const void *deviceKey, const std::string &section,
             break;
         case binding::kMouseWheel:
             // ⓘ Not something that can be held: one click per press.
-            ctm_mouse_device::add_wheel(target.wheel);
+            ctm_mouse_device::add_wheel_for(deviceKey, target.wheel);
             ctm_gyro_mouse_ensure_mouse_started();
             break;
         case binding::kKey: {
@@ -746,21 +753,39 @@ inline void forget(const void *deviceKey)
 inline void put_back(TouchState &st, long x, long y, long long nowMs, const char *why)
 {
     // Movement not yet sent would land after the put-back and move it off again.
-    ctm_gyro_mouse::shared_mailbox().clear();
-    ctm_gyro_mouse::cursor_place(x, y);
+    ctm_gyro_mouse::clear_for(st.pad);
+    ctm_gyro_mouse::cursor_place_for(st.pad, x, y);
     st.placeX = x;
     st.placeY = y;
+    st.placeValid = true;
     st.checkUntil = nowMs + kPutBackCheckMs;
     st.mPutBack = why;
 }
 
 inline void put_back_again(TouchState &st)
 {
+    if (!st.placeValid) return;   // forgotten: read on the other side
     long x = 0;
     long y = 0;
-    if (ctm_gyro_mouse::cursor_read(&x, &y) && (x != st.placeX || y != st.placeY)) {
-        ctm_gyro_mouse::cursor_place(st.placeX, st.placeY);
+    if (ctm_gyro_mouse::cursor_read_for(st.pad, &x, &y) && (x != st.placeX || y != st.placeY)) {
+        ctm_gyro_mouse::cursor_place_for(st.pad, st.placeX, st.placeY);
     }
+}
+
+// ⭐ EVERY CURSOR PLACE THE TOUCH HOLDS, FORGOTTEN, for when its mouse changes
+// side mid-touch (the code review of 2026-12-17): Windows' cursor, or the sum
+// of the moves sent the TV's way (mouse_route.inl). The two never agree, so a
+// place read on one is no place on the other, and a put-back to it threw the
+// cursor across the screen. ⓘ A tap's click still goes, where the cursor is.
+inline void forget_places(TouchState &st)
+{
+    st.homeValid = false;
+    st.sampleCount = 0;
+    st.sampleNext = 0;
+    st.strokeValid = false;
+    st.lastTapValid = false;
+    st.placeValid = false;
+    st.checkUntil = 0;
 }
 
 // One sample every few ms of the real cursor and the finger, while a finger
@@ -773,7 +798,7 @@ inline void remember(TouchState &st, long long nowMs, const TouchPoint &finger)
     }
     long cx = 0;
     long cy = 0;
-    if (!ctm_gyro_mouse::cursor_read(&cx, &cy)) return;
+    if (!ctm_gyro_mouse::cursor_read_for(st.pad, &cx, &cy)) return;
     st.samples[st.sampleNext] = TouchState::Sample{nowMs, cx, cy, finger.x, finger.y};
     st.sampleNext = (st.sampleNext + 1) % TouchState::kSamples;
     if (st.sampleCount < TouchState::kSamples) ++st.sampleCount;
@@ -804,7 +829,7 @@ inline void put_back_for_press(TouchState &st, long long nowMs, const TouchPoint
     const TouchState::Sample *s = sample_before(st, nowMs, kPressLookbackMs);
     long cx = 0;
     long cy = 0;
-    const bool haveNow = ctm_gyro_mouse::cursor_read(&cx, &cy);
+    const bool haveNow = ctm_gyro_mouse::cursor_read_for(st.pad, &cx, &cy);
     const int travel = s != nullptr ? travel_from(s->fx, s->fy, finger) : 0;
     const bool fast = travel > kPressMaxBackUnits;
     const bool goBack = s != nullptr && haveNow && !fast && (s->cx != cx || s->cy != cy);
@@ -851,7 +876,7 @@ inline void put_back_for_lift(TouchState &st, long long nowMs)
     const int rolled = roll != nullptr ? travel_from(roll->fx, roll->fy, end) : 0;
     long cx = 0;
     long cy = 0;
-    const bool haveNow = ctm_gyro_mouse::cursor_read(&cx, &cy);
+    const bool haveNow = ctm_gyro_mouse::cursor_read_for(st.pad, &cx, &cy);
     const bool goBack = rested && rolled <= kLiftMaxBackUnits && haveNow &&
                         (roll->cx != cx || roll->cy != cy);
     device_log::input(device_log::msg()
@@ -896,7 +921,7 @@ inline void land_second(TouchState &st, long long nowMs, int scrollFingers,
     }
     long cx = 0;
     long cy = 0;
-    const bool goBack = why != nullptr && ctm_gyro_mouse::cursor_read(&cx, &cy) &&
+    const bool goBack = why != nullptr && ctm_gyro_mouse::cursor_read_for(st.pad, &cx, &cy) &&
                         (cx != tx || cy != ty);
     device_log::input(device_log::msg()
         << "[touch] second finger at +" << (nowMs - st.sessionStart) << "ms"
@@ -916,7 +941,7 @@ inline void land_second(TouchState &st, long long nowMs, int scrollFingers,
 inline void fire_click(TouchState &st)
 {
     put_back_again(st);   // once more, so the click lands where it was put
-    ctm_mouse_device::add_click(st.clickMask);
+    ctm_mouse_device::add_click_for(st.pad, st.clickMask);
     ctm_gyro_mouse_ensure_mouse_started();
     st.clickMask = 0;
     st.clickWaitsForDrag = false;
@@ -1074,6 +1099,14 @@ inline void step(const void *deviceKey, const std::string &section,
 
     std::lock_guard<std::mutex> lock(g_touchMutex);
     TouchState &st = g_touch[deviceKey];
+    st.pad = deviceKey;
+    // ⭐ Its places are read where its mouse goes, decided for this report
+    // before the hooks run (usbip/device.inl): a change of side forgets them.
+    const bool routeTv = ctm_gyro_mouse::to_tv_for(deviceKey);
+    if (routeTv != st.routeTv) {
+        st.routeTv = routeTv;
+        forget_places(st);
+    }
 
     // ⭐ Everything off: keep no state, so turning a feature on later starts
     // clean rather than against a stale anchor.
@@ -1229,7 +1262,7 @@ inline void step(const void *deviceKey, const std::string &section,
             measure_begin(st, fingers, only, nowMs);
             measure_clock(st, lay, data, len, nowMs, true, kind);
             // ⭐ WHERE THE CURSOR WAS AS THE TOUCH BEGAN, to go back to.
-            st.homeValid = cursorOn && fingers == 1 && ctm_gyro_mouse::cursor_read(&st.homeX, &st.homeY);
+            st.homeValid = cursorOn && fingers == 1 && ctm_gyro_mouse::cursor_read_for(deviceKey, &st.homeX, &st.homeY);
             st.movedCursor = false;
             st.cursorLive = false;
             st.stillX0 = only.x;
@@ -1313,7 +1346,7 @@ inline void step(const void *deviceKey, const std::string &section,
                     // (kClickSettleMs); a tap that moved nothing clicks at once.
                     long cx = 0;
                     long cy = 0;
-                    const bool haveNow = cursorOn && ctm_gyro_mouse::cursor_read(&cx, &cy);
+                    const bool haveNow = cursorOn && ctm_gyro_mouse::cursor_read_for(deviceKey, &cx, &cy);
                     // ⚠️ Not called `near`: windef.h defines that away.
                     const auto within = [](long a, long b) {
                         return (a > b ? a - b : b - a) <= kDoubleTapNearPx;
@@ -1346,6 +1379,7 @@ inline void step(const void *deviceKey, const std::string &section,
                         } else {
                             st.placeX = tx;
                             st.placeY = ty;
+                            st.placeValid = haveNow || why != nullptr;
                         }
                         st.clickMask = static_cast<uint8_t>(st.clickMask | mask);
                         st.clickAtMs = nowMs + kTapDragMs;
@@ -1363,12 +1397,13 @@ inline void step(const void *deviceKey, const std::string &section,
                         } else {
                             st.placeX = tx;
                             st.placeY = ty;
+                            st.placeValid = haveNow || why != nullptr;
                         }
                         st.clickMask = static_cast<uint8_t>(st.clickMask | mask);
                         st.clickAtMs = nowMs + kClickSettleMs;
                         if (place && st.checkUntil < st.clickAtMs + 10) st.checkUntil = st.clickAtMs + 10;
                     } else {
-                        ctm_mouse_device::add_click(mask);
+                        ctm_mouse_device::add_click_for(deviceKey, mask);
                         ctm_gyro_mouse_ensure_mouse_started();
                     }
                     st.lastTapValid = place || haveNow;
@@ -1481,7 +1516,7 @@ inline void step(const void *deviceKey, const std::string &section,
                 if (acts && target.kind == binding::kMouseButton) {
                     // ⓘ A click, where the cursor is: a swipe has no spot
                     // of its own for it to land on.
-                    ctm_mouse_device::add_click(target.mouseMask);
+                    ctm_mouse_device::add_click_for(deviceKey, target.mouseMask);
                     ctm_gyro_mouse_ensure_mouse_started();
                     st.mTap = "click";
                 } else if (acts) {
@@ -1523,7 +1558,7 @@ inline void step(const void *deviceKey, const std::string &section,
                 st.restY = only.y;
                 st.restSince = nowMs;
                 if (fromTwo) {
-                    st.strokeValid = ctm_gyro_mouse::cursor_read(&st.strokeX, &st.strokeY);
+                    st.strokeValid = ctm_gyro_mouse::cursor_read_for(deviceKey, &st.strokeX, &st.strokeY);
                     st.strokeEndMs = nowMs;
                     // ⭐ LIFTED MID-STROKE, OR AFTER THE SCROLL STOPPED (kStrokeLiftMs).
                     // ⓘ Only after a real scroll, one that sent the wheel: a
@@ -1615,7 +1650,7 @@ inline void step(const void *deviceKey, const std::string &section,
                 st.lastX = only.x;
                 st.lastY = only.y;
                 if (px != 0 || py != 0) {
-                    ctm_gyro_mouse::shared_mailbox().push(
+                    ctm_gyro_mouse::push_for(deviceKey,
                         ctm_gyro_mouse::MouseDelta{px, py});
                     ctm_gyro_mouse_ensure_mouse_started();
                     st.movedCursor = true;
@@ -1654,7 +1689,7 @@ inline void step(const void *deviceKey, const std::string &section,
                 // follows the fingers, the phone convention.
                 const bool natural = device_config_bool(
                     section.c_str(), "touchpad_scroll_natural", false);
-                ctm_mouse_device::add_wheel(natural ? ticks : -ticks);
+                ctm_mouse_device::add_wheel_for(deviceKey, natural ? ticks : -ticks);
                 ctm_gyro_mouse_ensure_mouse_started();
                 st.mScrollTicks += ticks < 0 ? -ticks : ticks;
                 st.strokeTicks += ticks < 0 ? -ticks : ticks;
