@@ -41,22 +41,22 @@ those, or a [DS5Dongle](https://github.com/awalol/DS5Dongle) to stay wireless.
 | **DualSense** | Your controller |
 | **Windows** | Your host machine's operating system |
 | **Moonlight-compatible host** | Streaming software on that Windows machine:<br>[Sunshine](https://github.com/LizardByte/Sunshine), [Apollo](https://github.com/ClassicOldSong/Apollo), [Vibepollo](https://github.com/Nonary/Vibepollo), [Vibeshine](https://github.com/Nonary/vibeshine), [Rubylight](https://github.com/RamazanKara/Rubylight), etc. |
-| **[rhoquinn8217/aurora-tv](https://github.com/rhoquinn8217/aurora-tv/releases)** | The streaming client for your webOS TV/monitor |
+| **[rhoquinn8217/aurora-tv](https://github.com/rhoquinn8217/DS5-USBIP/releases)** | The streaming client for your webOS TV/monitor |
+
+**Set up rhoquinn8217/aurora-tv**
+
+1. Set up your streaming host ([Vibepollo](https://github.com/Nonary/Vibepollo), [Rubylight](https://github.com/RamazanKara/Rubylight), [Vibeshine](https://github.com/Nonary/vibeshine), [Apollo](https://github.com/ClassicOldSong/Apollo) or [Sunshine](https://github.com/LizardByte/Sunshine)).
+2. Download the rhoquinn8217/aurora-tv client `.ipk` from the [DS5-USBIP releases page](https://github.com/rhoquinn8217/DS5-USBIP/releases) and [install it on your webOS TV/monitor](https://www.reddit.com/r/MoonlightStreaming/comments/1s1cfb7/lg_tv_4k_120_fps_hdr_tutorial/).
+3. Open rhoquinn8217/aurora-tv on your webOS TV then [pair and confirm your pin with your streaming host](https://www.joeysretrohandhelds.com/guides/vibepollo-setup-guide/).
 
 **Set up DS5-USBIP**
 
-1. Download the installer from the [releases page](https://github.com/rhoquinn8217/DS5-USBIP/releases).
+1. Download the installer from the same [releases page](https://github.com/rhoquinn8217/DS5-USBIP/releases).
 2. Run the installer.<br>
    *Note: installation includes the required
    [usbip-win2](https://github.com/vadimgrn/usbip-win2/releases) driver and will
    require a restart.*
 3. Start DS5-USBIP. (It lives in the tray.)
-
-**Set up rhoquinn8217/aurora-tv**
-
-1. Set up your streaming host ([Vibepollo](https://github.com/Nonary/Vibepollo), [Rubylight](https://github.com/RamazanKara/Rubylight), [Vibeshine](https://github.com/Nonary/vibeshine), [Apollo](https://github.com/ClassicOldSong/Apollo) or [Sunshine](https://github.com/LizardByte/Sunshine)).
-2. Download the rhoquinn8217/aurora-tv client `.ipk` from the [releases page](https://github.com/rhoquinn8217/aurora-tv/releases) and [install it on your webOS TV/monitor](https://www.reddit.com/r/MoonlightStreaming/comments/1s1cfb7/lg_tv_4k_120_fps_hdr_tutorial/).
-3. Open rhoquinn8217/aurora-tv on your webOS TV then [pair and confirm your pin with your streaming host](https://www.joeysretrohandhelds.com/guides/vibepollo-setup-guide/).
 
 **Stream, bridge and play**
 
@@ -96,7 +96,7 @@ Ways to open the Controller Configs window:
 - **Press the DualSense touchpad twice with two fingers.**<br>
   The window stays open after you lift off and switches to the mode you were
   using last.
-- **Use the DS5-USBIP streaming overlay button in rhoquinn8217/aurora-tv.**
+- **Use the DS5-USBIP card in rhoquinn8217/aurora-tv's stream menu.**
 
 ## What this fork adds
 
