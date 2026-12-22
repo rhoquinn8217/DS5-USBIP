@@ -232,6 +232,8 @@ carry it; upstream's own history is unchanged.
 | 2026-12-16 | In a config with Window Select, a key bound to Create goes out once as Create comes up, not as it goes down, and not at all while the TV's overlay chord is made: default_windows_config binds Create to Tab, and holding Create for the chord sent a Tab to the PC. A config without Window Select, a modifier alone and rapid fire still hold the key | `d02ffb2`, `7888800`, merge `0c378ec` |
 | 2026-12-17 | Use TV cursor: a setting each controller keeps for itself, off by default, under a new heading, Mouse, in its settings window. On, while the TV says its cursor is on, the controller's mouse (the gyro's, the stick's and the touchpad's movement, the buttons it holds, its taps and the wheel) goes to the TV's cursor instead of Windows', so it clicks the TV's own buttons, the stats' pin and compact buttons among them, as well as Windows. An aurora-tv that does not say its cursor is on gets the mouse in Windows, as before. | `ed1fcd5` |
 | 2026-12-18 | Use TV cursor, from its code review: a click Windows makes while Window Select holds Alt waits for Windows' cursor to catch up with the TV's, so it lands where the TV's cursor is: the movement before it goes to the TV at once, nothing after it until it has gone, 300 ms at most, and Alt stays down until it has gone. The touchpad no longer throws the cursor when its mouse changes side mid-touch: a change of side forgets the places it read. The configs page's self-test counts the setting | `7857308` |
+| 2026-12-20 | A config renamed to its own name in other capitals is renamed: "ds5" asked to become "DS5" was answered as done and kept its old name, while the configs window said "renamed to DS5". Only the very same spelling is nothing to do | `1889790` |
+| 2026-12-22 | A config's name that is refused keeps its row open and says why, in Rename and in Copy: "ds5 already exists", "shared is a reserved name", or that DS5-USBIP is not answering. The row shut without a word, under a status line still saying "renamed to" from the time before. And the name box takes only letters, digits, - and _, as the listener does, a space becoming a -, which is what the DS5-USBIP keyboard types on Triangle | `1891fd6` |
 
 ## Files changed
 
@@ -247,7 +249,7 @@ of 0.9.7.7, with its usbip.exe and the files that loads).
  .github/ISSUE_TEMPLATE/config.yml             |     5 +
  .github/ISSUE_TEMPLATE/feature-request.yml    |    22 +
  .gitignore                                    |    43 +-
- CHANGES.md                                    |   527 +
+ CHANGES.md                                    |   529 +
  LINK                                          |     0
  README.md                                     |   307 +-
  THIRD-PARTY-NOTICES.txt                       |   627 +
@@ -390,10 +392,10 @@ of 0.9.7.7, with its usbip.exe and the files that loads).
  src/capture/amf_decoder.inl                   |   319 -
  src/capture/amf_encoder.inl                   |   209 -
  src/capture/ctm_stream_protocol.h             |    91 -
- src/capture/main.cpp                          |  3695 -----
+ src/capture/main.cpp                          |  3695 ----
  src/config/auto_link_store.inl                |   120 +
  src/config/config_presets.inl                 |   618 +
- src/config/config_store.inl                   |   892 +
+ src/config/config_store.inl                   |   907 +
  src/config/config_watcher.inl                 |   172 +
  src/config/controller_settings.inl            |   214 +
  src/config/controller_settings_rule.inl       |   115 +
@@ -443,7 +445,7 @@ of 0.9.7.7, with its usbip.exe and the files that loads).
  tests/bridge_handshake_test.cpp               |   712 +
  tests/button_layout_test.cpp                  |  1232 ++
  tests/capped_log_test.cpp                     |   140 +
- tests/config_store_test.cpp                   |  1388 ++
+ tests/config_store_test.cpp                   |  1442 ++
  tests/control_caller_test.cpp                 |    73 +
  tests/default_speaker_rule_test.cpp           |   197 +
  tests/device_capabilities_test.cpp            |    80 +
@@ -515,7 +517,7 @@ of 0.9.7.7, with its usbip.exe and the files that loads).
  tests/window_open_rule_test.cpp               |    43 +
  tests/window_select_test.cpp                  |   181 +
  tests/window_size_rule_test.cpp               |   129 +
- tools/controller-config-test-client.html      | 21141 ++++++++++++++++++++++++
+ tools/controller-config-test-client.html      | 21279 ++++++++++++++++++++++++
  tools/create-desktop-shortcut.bat             |    46 +
  tools/create-desktop-shortcut.ps1             |   148 +
  tools/osk-mockups.py                          |   103 +
@@ -523,5 +525,5 @@ of 0.9.7.7, with its usbip.exe and the files that loads).
  tools/sbc-golden-gen/ffmpeg_side.cpp          |   117 +
  tools/sbc-golden-gen/ffmpeg_side.h            |    15 +
  tools/sbc-golden-gen/main.cpp                 |   131 +
- 281 files changed, 92533 insertions(+), 6138 deletions(-)
+ 281 files changed, 92742 insertions(+), 6138 deletions(-)
 ```

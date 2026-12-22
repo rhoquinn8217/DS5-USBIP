@@ -535,6 +535,52 @@ int run_config_store_tests()
         CTM_CHECK(contains(read_config("newname"), "# newname"));
     }
 
+    section("config store: a rename to other capitals renames; the same spelling is nothing to do");
+    {
+        std::string error;
+        // ⚠️ Made fresh: a file already there in other capitals keeps its own
+        // spelling when it is written again, and the first check would pass
+        // without renaming anything.
+        std::filesystem::remove("configs\\capsname.txt");
+        std::filesystem::remove("configs\\capsother.txt");
+        write_config("capsname",
+            "# capsname\r\n[config]\r\nkind = ds5\r\n\r\n[ds5]\r\nspeaker_volume = 44\r\n");
+        write_config("capsother", "# capsother\r\n[config]\r\nkind = ds5\r\n");
+
+        // ⛔ Until 2026-12-20 this was taken for nothing to do: answered as
+        // done, and the name stayed as it was.
+        CTM_CHECK(cs::rename_config("capsname", "CapsName", &error));
+        cs::ConfigFile renamed;
+        CTM_CHECK(cs::find_config("capsname", &renamed));
+        CTM_CHECK_EQ(renamed.name, std::string("CapsName"));
+        // On disk as well: the folder's listing is what the next start reads.
+        std::string onDisk;
+        for (const auto &entry : std::filesystem::directory_iterator("configs")) {
+            const std::string stem = entry.path().stem().string();
+            if (cs::lower(stem) == "capsname") onDisk = stem;
+        }
+        CTM_CHECK_EQ(onDisk, std::string("CapsName"));
+        CTM_CHECK_EQ(units::device_config_int("cfg:capsname", "speaker_volume", -1), 44);
+        CTM_CHECK(contains(read_config("CapsName"), "# CapsName"));
+
+        // Asked for by its old name in any capitals.
+        CTM_CHECK(cs::rename_config("CAPSNAME", "capsName", &error));
+        CTM_CHECK(cs::find_config("capsname", &renamed));
+        CTM_CHECK_EQ(renamed.name, std::string("capsName"));
+
+        // The very same spelling is still nothing to do, and still done.
+        CTM_CHECK(cs::rename_config("capsName", "capsName", &error));
+        CTM_CHECK(cs::find_config("capsName", &renamed));
+        CTM_CHECK_EQ(renamed.name, std::string("capsName"));
+
+        // ⛔ Another config's name, in any capitals, is still taken.
+        error.clear();
+        CTM_CHECK(!cs::rename_config("capsName", "CAPSOTHER", &error));
+        CTM_CHECK(contains(error, "already exists"));
+        CTM_CHECK(cs::find_config("capsname", &renamed));
+        CTM_CHECK_EQ(renamed.name, std::string("capsName"));
+    }
+
     section("presets: every one is well formed and suits a real controller");
     {
         CTM_CHECK(ctm_presets::preset_count() >= 6);
@@ -1173,8 +1219,16 @@ int run_config_store_tests()
         // ⛔ Renaming onto a name in use would silently destroy the other one.
         CTM_CHECK(!cs::rename_config("newname", "other", &error));
         CTM_CHECK(contains(error, "already exists"));
+        // Each refusal says which rule: the configs window shows it to the
+        // person who typed the name.
         CTM_CHECK(!cs::rename_config("newname", "shared", &error));
+        CTM_CHECK_EQ(error, std::string("shared is a reserved name"));
         CTM_CHECK(!cs::rename_config("newname", "bad name", &error));
+        CTM_CHECK_EQ(error, std::string("name must be letters, digits, _ or - (max 48)"));
+        CTM_CHECK(!cs::copy_config("newname", "Archive", &error));
+        CTM_CHECK_EQ(error, std::string("Archive is a reserved name"));
+        CTM_CHECK(!cs::create_config("shared", &error));
+        CTM_CHECK_EQ(error, std::string("shared is a reserved name"));
         // the original survived every refusal
         cs::ConfigFile still;
         CTM_CHECK(cs::find_config("newname", &still));
