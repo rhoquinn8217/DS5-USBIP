@@ -231,6 +231,7 @@ carry it; upstream's own history is unchanged.
 | 2026-12-16 | Window Select steps as its button comes up, not as it goes down, as aurora-tv's own L1 and R1 do, and steps nothing while the TV's overlay chord is made (L1, R1, Create and Options held together): in Desktop Mode the TV reads a bridged pad too, and holding L1 and R1 for the chord opened Windows' window picker on the PC | `8d1a3f5`, merge `73e1e99` |
 | 2026-12-16 | In a config with Window Select, a key bound to Create goes out once as Create comes up, not as it goes down, and not at all while the TV's overlay chord is made: default_windows_config binds Create to Tab, and holding Create for the chord sent a Tab to the PC. A config without Window Select, a modifier alone and rapid fire still hold the key | `d02ffb2`, `7888800`, merge `0c378ec` |
 | 2026-12-20 | A config renamed to its own name in other capitals is renamed: "ds5" asked to become "DS5" was answered as done and kept its old name, while the configs window said "renamed to DS5". Only the very same spelling is nothing to do | `1889790` |
+| 2026-12-22 | A config's name that is refused keeps its row open and says why, in Rename and in Copy: "ds5 already exists", "shared is a reserved name", or that DS5-USBIP is not answering. The row shut without a word, under a status line still saying "renamed to" from the time before. And the name box takes only letters, digits, - and _, as the listener does, a space becoming a -, which is what the DS5-USBIP keyboard types on Triangle | `1891fd6` |
 
 ## Files changed
 
@@ -246,7 +247,7 @@ of 0.9.7.7, with its usbip.exe and the files that loads).
  .github/ISSUE_TEMPLATE/config.yml             |     5 +
  .github/ISSUE_TEMPLATE/feature-request.yml    |    22 +
  .gitignore                                    |    43 +-
- CHANGES.md                                    |   524 +
+ CHANGES.md                                    |   525 +
  LINK                                          |     0
  README.md                                     |   307 +-
  THIRD-PARTY-NOTICES.txt                       |   627 +
@@ -389,10 +390,10 @@ of 0.9.7.7, with its usbip.exe and the files that loads).
  src/capture/amf_decoder.inl                   |   319 -
  src/capture/amf_encoder.inl                   |   209 -
  src/capture/ctm_stream_protocol.h             |    91 -
- src/capture/main.cpp                          |  3695 -----
+ src/capture/main.cpp                          |  3695 ----
  src/config/auto_link_store.inl                |   120 +
  src/config/config_presets.inl                 |   618 +
- src/config/config_store.inl                   |   899 +
+ src/config/config_store.inl                   |   907 +
  src/config/config_watcher.inl                 |   172 +
  src/config/controller_settings.inl            |   214 +
  src/config/controller_settings_rule.inl       |   113 +
@@ -441,7 +442,7 @@ of 0.9.7.7, with its usbip.exe and the files that loads).
  tests/bridge_handshake_test.cpp               |   631 +
  tests/button_layout_test.cpp                  |  1232 ++
  tests/capped_log_test.cpp                     |   140 +
- tests/config_store_test.cpp                   |  1432 ++
+ tests/config_store_test.cpp                   |  1440 ++
  tests/control_caller_test.cpp                 |    73 +
  tests/default_speaker_rule_test.cpp           |   197 +
  tests/device_capabilities_test.cpp            |    80 +
@@ -512,7 +513,7 @@ of 0.9.7.7, with its usbip.exe and the files that loads).
  tests/window_open_rule_test.cpp               |    43 +
  tests/window_select_test.cpp                  |   181 +
  tests/window_size_rule_test.cpp               |   129 +
- tools/controller-config-test-client.html      | 21131 ++++++++++++++++++++++++
+ tools/controller-config-test-client.html      | 21269 ++++++++++++++++++++++++
  tools/create-desktop-shortcut.bat             |    46 +
  tools/create-desktop-shortcut.ps1             |   148 +
  tools/osk-mockups.py                          |   103 +
@@ -520,5 +521,5 @@ of 0.9.7.7, with its usbip.exe and the files that loads).
  tools/sbc-golden-gen/ffmpeg_side.cpp          |   117 +
  tools/sbc-golden-gen/ffmpeg_side.h            |    15 +
  tools/sbc-golden-gen/main.cpp                 |   131 +
- 279 files changed, 91112 insertions(+), 6138 deletions(-)
+ 279 files changed, 91267 insertions(+), 6138 deletions(-)
 ```
