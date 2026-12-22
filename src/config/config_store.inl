@@ -91,24 +91,38 @@ inline std::string lower(std::string text)
     return text;
 }
 
-// Safe as a filename AND as a section fragment. Rejecting here means never
-// sanitising later, and stops a name escaping configs/ or forging a section.
-inline bool valid_name(const std::string &name)
+inline bool reserved_name(const std::string &name)
 {
-    if (name.empty() || name.size() > 48) return false;
     // ⛔ "archive" is where archived configs go. A config file of that name
     // would sit beside a directory of the same stem, which is legal on NTFS
     // and confusing to everyone.
-    if (name == "archive" || name == "Archive" || name == "ARCHIVE") return false;
+    if (name == "archive" || name == "Archive" || name == "ARCHIVE") return true;
     // ⛔ "shared" is what the API calls ctm-device-config.txt's own section. A
     // config file of that name would shadow it in every listing.
-    if (lower(name) == "shared") return false;
+    return lower(name) == "shared";
+}
+
+// Safe as a filename AND as a section fragment. Rejecting here means never
+// sanitising later, and stops a name escaping configs/ or forging a section.
+// ⓘ The configs window's name box takes the same characters (cleanName).
+inline bool valid_name(const std::string &name)
+{
+    if (name.empty() || name.size() > 48) return false;
+    if (reserved_name(name)) return false;
     for (char c : name) {
         const bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
                         (c >= '0' && c <= '9') || c == '_' || c == '-';
         if (!ok) return false;
     }
     return true;
+}
+
+// Why valid_name() refused a name. The configs window shows it beside the name
+// (rhoquinn8217, 2026-12-22), so it says which rule: "shared" is all letters.
+inline std::string name_refusal(const std::string &name)
+{
+    if (reserved_name(name)) return name + " is a reserved name";
+    return "name must be letters, digits, _ or - (max 48)";
 }
 
 // ⛔ DS5 family only. Not because other devices cannot have settings, but
@@ -568,7 +582,7 @@ inline std::string auto_link_for(const std::string &serial, const std::string &k
 // bridged. Whether a particular device may take it is asked at link time.
 inline bool create_config(const std::string &name, std::string *error)
 {
-    if (!valid_name(name)) { *error = "name must be letters, digits, _ or - (max 48)"; return false; }
+    if (!valid_name(name)) { *error = name_refusal(name); return false; }
     {
         std::lock_guard<std::mutex> lock(g_mutex);
         if (g_files.count(lower(name))) { *error = name + " already exists"; return false; }
@@ -629,12 +643,16 @@ inline bool rename_config(const std::string &oldName, const std::string &newName
 {
     ConfigFile cfg;
     if (!find_config(oldName, &cfg)) { *error = "no config named " + oldName; return false; }
-    if (!valid_name(newName)) {
-        *error = "name must be letters, digits, _ or - (max 48), and not a reserved name";
-        return false;
-    }
-    if (lower(newName) == lower(oldName)) return true;          // nothing to do
-    {
+    if (!valid_name(newName)) { *error = name_refusal(newName); return false; }
+    // ⛔ THE SAME NAME IN OTHER CAPITALS IS A RENAME. It was taken for nothing to
+    // do and answered as done, so "ds5" asked to become "DS5" stayed "ds5" while
+    // the configs window said "renamed to DS5" (rhoquinn8217, 2026-12-20).
+    // ➡️ Only the very same spelling is nothing to do. The other capitals name
+    // the same file, so the check for a name in use is not asked of it, and
+    // NTFS renames a file to its own name in other capitals in place.
+    if (newName == cfg.name) return true;                       // nothing to do
+    const bool capitalsOnly = lower(newName) == lower(cfg.name);
+    if (!capitalsOnly) {
         std::lock_guard<std::mutex> lock(g_mutex);
         if (g_files.count(lower(newName))) {
             *error = newName + " already exists";
@@ -695,10 +713,7 @@ inline bool copy_config(const std::string &fromName, const std::string &toName,
 {
     ConfigFile src;
     if (!find_config(fromName, &src)) { *error = "no config named " + fromName; return false; }
-    if (!valid_name(toName)) {
-        *error = "name must be letters, digits, _ or - (max 48), and not a reserved name";
-        return false;
-    }
+    if (!valid_name(toName)) { *error = name_refusal(toName); return false; }
     {
         std::lock_guard<std::mutex> lock(g_mutex);
         if (g_files.count(lower(toName))) { *error = toName + " already exists"; return false; }

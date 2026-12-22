@@ -2,7 +2,7 @@
 <!--
   DS5-USBIP's Controller Configs page, served by the listener.
 
-  VERSION 2.72.12 -- see the changelog at the bottom of this comment.
+  VERSION 2.72.13 -- see the changelog at the bottom of this comment.
 
   WHAT IT STARTED AS. Exercising the endpoints by hand, and seeing what the agent
   actually reports -- particularly whether a bridged controller comes back with
@@ -24,6 +24,10 @@
   not a tidy message about it.
 
   CHANGELOG
+    2.72.13  (rhoquinn8217, 2026-12-22) Naming a config, or a copy of one: the box takes only letters,
+             digits, - and _, a space becoming a -, and a name the listener refuses keeps the row open
+             with the reason in it, until the name changes. The row shut without a word, under a status
+             line still saying "renamed to" from the time before.
     2.72.12  (rhoquinn8217, 2026-11-14) Advanced: the size step starts the window at the large size so the
              next size changes it; a step for Quick switch: Window select in the Overview.
     2.72.11  (rhoquinn8217, 2026-11-14) Quick switch instructions bold and gold; the window selector step
@@ -3962,7 +3966,7 @@
      ⓘ The same number as VERSION at the top of this file, by hand, which
      the self-test checks: it sat at 2.66.4 for thirty-four versions while
      VERSION moved on. -->
-<div class="ovver">Controller Configs page <span id="pageVersion">2.72.12</span><span id="progVersion"></span></div>
+<div class="ovver">Controller Configs page <span id="pageVersion">2.72.13</span><span id="progVersion"></span></div>
 
 </div><!-- /pane-overview -->
 
@@ -6655,17 +6659,19 @@ function copyConfigNamed(source, ordinal) {
   openNameRow('copy', source, ordinal || null);
 }
 
-// The copy itself, once a name has been settled on.
-function doCopy(source, name, ordinal) {
+// The copy itself, once a name has been settled on. Its row shuts when the copy
+// is made, and stays for another name when it is refused (nameRefused).
+function doCopy(source, name, ordinal, box) {
   call('POST', '/api/v1/configs/' + encodeURIComponent(source) + '/copy',
        { name: name })
     .then(function() {
+      cancelRename();
       // ⛔ Only a CONTROLLER can be linked to. From Overview the copy is
       // opened instead -- linking would need a controller picked first, which
       // is the roundabout route the tabs exist to avoid.
       if (!ordinal) { openConfig(name); return null; }
       return linkParts(ordinal, { config: name });
-    })
+    }, function(e) { nameRefused(box, e); throw e; })
     .then(function() {
       setConn(ordinal ? 'copied to ' + name + ' and linked'
                       : 'copied to ' + name, 'good');
@@ -9406,12 +9412,12 @@ function openNameRow(mode, name, ordinal) {
     // A longer name made outside DS5-USBIP still works and still gets the
     // ellipsis: maxlength holds what is TYPED, not what is shown.
     '<input id="renameTo" value="' + esc(start) + '" size="22" maxlength="24"' +
-    ' onkeydown="renameKey(event)">' +
+    ' onkeydown="renameKey(event)" oninput="nameTyped(event)">' +
     '<button onclick="commitNameRow()">' +
     (mode === 'copy' ? 'Create' : 'Save') + '</button>' +
     '<button onclick="cancelRename()">Cancel</button>' +
-    '<span class="muted">Enter ' + (mode === 'copy' ? 'creates' : 'saves') +
-    ', Escape cancels, or press ○</span></div>';
+    '<span id="renameNote"></span></div>';
+  nameNote('');
   RENAMING = true;
   gpCollect();
   // ⭐ Put controller focus on Save. Opening a row and leaving focus elsewhere
@@ -9423,7 +9429,43 @@ function openNameRow(mode, name, ordinal) {
     if (at >= 0) { GP_INDEX = at; gpPaint(); }
   }
   var box = document.getElementById('renameTo');
-  if (box) { box.focus(); box.select(); }
+  if (box) {
+    // ⓘ There is no attribute for this one (nameTyped).
+    box.addEventListener('compositionend', nameTyped);
+    box.focus();
+    box.select();
+  }
+}
+
+// ⭐ THE BOX TAKES ONLY WHAT A NAME MAY HOLD (rhoquinn8217, 2026-12-22):
+// letters, digits, - and _, as config_store::valid_name has it, and a space
+// becomes a -. ⓘ The configs window's keyboard types a space on Triangle, so a
+// name typed from a controller ran into that refusal the most.
+function cleanName(text) {
+  return String(text).replace(/\s+/g, '-').replace(/[^A-Za-z0-9_-]/g, '');
+}
+
+function nameTyped(ev) {
+  // ⓘ A word an input method is still composing is left alone until it is
+  // done: compositionend comes here too.
+  if (ev.isComposing) return;
+  var box = ev.target, clean = cleanName(box.value);
+  if (clean !== box.value) {
+    // The caret stays where the typing is, not at the end.
+    var at = cleanName(box.value.slice(0, box.selectionStart)).length;
+    box.value = clean;
+    box.setSelectionRange(at, at);
+  }
+  nameNote('');
+}
+
+// The row's last words: what its keys do, or why the name was refused.
+function nameNote(why) {
+  var note = document.getElementById('renameNote');
+  if (!note) return;
+  note.textContent = why ||
+    'Enter ' + (NAME_MODE === 'copy' ? 'creates' : 'saves') + ', Escape cancels, or press ○';
+  note.className = why ? 'bad' : 'muted';
 }
 
 function renameKey(ev) {
@@ -9432,9 +9474,8 @@ function renameKey(ev) {
   // page's own keys, which leave a box being typed into alone -- but a rename
   // answered at once, as a tour's practice config is, has shut the row by
   // then, and the Enter pressed the button the halo had gone back to: Rename,
-  // whose row opened again on the old name. A copy shuts its row before it
-  // asks, so it did the same everywhere. Escape stays here below for the same
-  // reason.
+  // whose row opened again on the old name. Escape stays here below for the
+  // same reason.
   if (ev.key === 'Enter') { ev.preventDefault(); ev.stopPropagation(); commitNameRow(); return; }
   if (ev.key !== 'Escape') return;
   // ⭐ ESCAPE LEAVES THE BOX, IT DOES NOT CANCEL (rhoquinn8217, 2026-09-01).
@@ -9496,12 +9537,11 @@ function commitNameRow() {
   var source = NAME_SOURCE, ordinal = NAME_ORDINAL, mode = NAME_MODE;
   if (!next) { cancelRename(); return; }
 
+  // ⓘ A copy onto its own source name is not nothing to do: it is asked for,
+  // and refused as any name in use is.
   if (mode === 'copy') {
-    // A copy onto its own source name is not a no-op, it is a name the store
-    // will refuse -- so it is stopped here rather than sent and rejected.
-    if (next === source) { cancelRename(); return; }
-    cancelRename();
-    doCopy(source, next, ordinal);
+    box.dataset.saving = '1';
+    doCopy(source, next, ordinal, box);
     return;
   }
 
@@ -9514,7 +9554,26 @@ function commitNameRow() {
       loadConfigs();
       loadDevices();
       if (OV_CONFIG === source) openConfig(next);
-    }).catch(function(){ delete box.dataset.saving; cancelRename(); });
+    }, function(e) { nameRefused(box, e); });
+}
+
+// ⛔ A REFUSED NAME KEEPS ITS ROW, WITH THE REASON IN IT (rhoquinn8217,
+// 2026-12-22). The row shut without a word, under a status line still saying
+// "renamed to" from the time before, so Enter and Save read as doing nothing
+// (2026-12-20: *"The name remains the same"*).
+function nameRefused(box, e) {
+  delete box.dataset.saving;
+  if (document.getElementById('renameTo') !== box) return;     // shut meanwhile
+  var why = refusalText(e);
+  if (why) setConn(NAME_MODE === 'copy' ? 'not copied' : 'not renamed', 'bad');
+  nameNote(why || 'DS5-USBIP is not answering');
+  box.focus();
+}
+
+// What the listener said no with, in its own words: it answers {"error":"..."}.
+// Empty when it did not answer at all, which call() has already said.
+function refusalText(e) {
+  try { return JSON.parse(e.message).error || ''; } catch (x) { return ''; }
 }
 
 // ⛔ ASK FIRST. Archive and Remove auto link are one click each, sit next to
@@ -14241,7 +14300,7 @@ function selfTest() {
   ['renderTabs','buildDevicePane','setStickyHead','paintStickyHead','measureSticky',
    'nameFor','deviceLabelShort','settingsKindOf',
    'askConfirm','confirmYes','confirmNo','claimAutoLink',
-   'stopAutoLink','archive','unlinkConfirmed','renameConfig','copyConfigFor','createFromPreset','presetCancel','openPresetInfo','closePresetInfo','renameKey','loadConfigs','loadDevices',
+   'stopAutoLink','archive','unlinkConfirmed','renameConfig','copyConfigFor','createFromPreset','presetCancel','openPresetInfo','closePresetInfo','renameKey','nameTyped','commitNameRow','cancelRename','loadConfigs','loadDevices',
    'openConfig','applyPick','newConfigFor','preserveScroll','setDown','gpCollect',
    'rateTag','rateTags','refreshRates','setRateLimitFor','pollRates',
    'settingsGearHtml','openControllerSettings','closeControllerSettings','controllerSettingRows',
@@ -16076,6 +16135,84 @@ function selfTest() {
     ok('the name box keeps its Enter: the page\'s own keys never see it', !nameReached, '');
   }
 
+  // ⭐ A NAME (2.72.13): the box takes only what one may hold, the caret staying
+  // where the typing is, and a refused one keeps the row, the name and the
+  // reason, for Rename and Copy both, until the name changes. ⓘ The answers
+  // here are in at once, and nothing is asked of the listener.
+  {
+    var keepNaming = [window.call, window.loadConfigs, window.loadDevices];
+    var statusLine = document.getElementById('conn');
+    var keepStatus = [statusLine.textContent, statusLine.className];
+    var nameAsked = [], nameAnswer = null;      // null: done. Text: refused with it
+    window.loadConfigs = window.loadDevices = function () {};
+    window.call = function (m, path, body) {
+      if (m !== 'POST') return new Promise(function () {});
+      nameAsked.push(path.split('/').pop() + ' ' + body.name);
+      return { then: function (taken, refused) {
+        try { if (nameAnswer === null) taken({}); else refused(new Error(nameAnswer)); } catch (e) {}
+        return new Promise(function () {});
+      } };
+    };
+    // What the row holds: the name in its box, its last words and the status
+    // line, or "shut".
+    var nameRow = function () {
+      var b = document.getElementById('renameTo'), n = document.getElementById('renameNote');
+      return (b && n ? b.value + ' | ' + n.className + ' ' + n.textContent : 'shut') +
+             ' | ' + statusLine.textContent;
+    };
+    var nameType = function (text, caret) {
+      var b = document.getElementById('renameTo');
+      if (!b) return 'shut';
+      b.value = text;
+      b.setSelectionRange(caret, caret);
+      nameTyped({ target: b });
+      return b.value + ' ' + b.selectionStart;
+    };
+    var inUse = JSON.stringify({ error: 'ds5 already exists' });
+
+    openNameRow('rename', 'selftest_cfg', null);
+    var typedNames = [nameType('My Config (v2).', 15), nameType('ab cd', 3), nameType('a.bc', 2)].join(', ');
+    ok('the name box takes letters, digits, - and _, a space becoming a -, and the caret stays put',
+       typedNames === 'My-Config-v2 12, ab-cd 3, abc 1', typedNames);
+
+    nameType('ds5', 3);
+    nameAnswer = inUse;
+    commitNameRow();
+    var renameSaid = nameRow();
+    nameType('ds5b', 4);
+    var renameAgain = nameRow();
+    nameAnswer = null;
+    commitNameRow();
+    var renameDone = nameRow();
+    ok('a refused name keeps its row and says why, until the name changes; the next one is taken',
+       renameSaid === 'ds5 | bad ds5 already exists | not renamed' &&
+       renameAgain.indexOf('ds5b | muted Enter saves') === 0 &&
+       renameDone === 'shut | renamed to ds5b' && !RENAMING,
+       [renameSaid, renameAgain, renameDone].join(' // '));
+
+    openNameRow('copy', 'selftest_cfg', null);
+    nameType('selftest_cfg', 12);
+    nameAnswer = inUse;
+    commitNameRow();
+    var copySaid = nameRow();
+    nameAnswer = 'Failed to fetch';
+    statusLine.textContent = 'cannot reach the listener';
+    commitNameRow();
+    var copyUnheard = nameRow();
+    cancelRename();
+    ok('a refused copy keeps its row and says why as well, and so does one nobody answered',
+       copySaid === 'selftest_cfg | bad ds5 already exists | not copied' &&
+       copyUnheard === 'selftest_cfg | bad DS5-USBIP is not answering | cannot reach the listener' &&
+       nameAsked.join(', ') === 'rename ds5, rename ds5b, copy selftest_cfg, copy selftest_cfg',
+       [copySaid, copyUnheard, nameAsked.join(', ')].join(' // '));
+
+    window.call = keepNaming[0];
+    window.loadConfigs = keepNaming[1];
+    window.loadDevices = keepNaming[2];
+    statusLine.textContent = keepStatus[0];
+    statusLine.className = keepStatus[1];
+  }
+
   // Advanced is drawn half as large again, and Simple and Quick as before
   // (2.66.121), and as large as its window's width makes it (2.66.123); the
   // tour's layer undoes it, to draw from what is seen.
@@ -17081,6 +17218,7 @@ function tutMockConfigs(real) {
 function tutMockCall(method, path, body) {
   var m = TUT_MOCK, p = String(path).split('?')[0], hit;
   var done = function (x) { return Promise.resolve(x); };
+  var refuse = function (why) { return Promise.reject(new Error(JSON.stringify({ error: why }))); };
   if (!m) return null;
   hit = /^\/api\/v1\/devices\/([^\/]+)\/([a-z_]+)$/.exec(p);
   if (hit && tutMockPad(decodeURIComponent(hit[1]))) {
@@ -17153,7 +17291,7 @@ function tutMockCall(method, path, body) {
       if (!to || to === name || m.configs.some(function (c) {
         return c !== name && c.toLowerCase() === to.toLowerCase();
       })) {
-        return Promise.reject(new Error('a config named ' + to + ' already exists'));
+        return refuse(to + ' already exists');
       }
       m.configs = m.configs.map(function (c) { return c === name ? to : c; });
       Object.keys(m.links).forEach(function (o) { if (m.links[o] === name) m.links[o] = to; });
@@ -17185,7 +17323,7 @@ function tutMockCall(method, path, body) {
   // a second press on Save, and not the listener's business, which may have a
   // real one of that name.
   if (hit && method !== 'GET') {
-    return Promise.reject(new Error('no practice config named ' + decodeURIComponent(hit[1])));
+    return refuse('no practice config named ' + decodeURIComponent(hit[1]));
   }
   return null;
 }
